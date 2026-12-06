@@ -16,6 +16,9 @@ import { fetchCandles, TIMEFRAMES, type Timeframe } from "./candles.ts";
 import { createImages } from "./images.ts";
 import { FEED_FILTERS, openQueries, type FeedFilter } from "./queries.ts";
 import { Address, registerDelivery2, registerDelivery3 } from "./routes.ts";
+import { createDiscover, registerDelivery5 } from "./discover.ts";
+import { createLearning } from "../learning/train.ts";
+import { registerLearning, tokenLearning } from "./learning.ts";
 import { createSettings } from "./settings.ts";
 import { registerDelivery4 } from "./trades.ts";
 
@@ -90,6 +93,8 @@ function main(): void {
     return { security: c.security, entry: c.entry, score: c.score, minScore: c.proposals.min_score };
   };
 
+  const discover = createDiscover(db); // analyses by hand (any token)
+  const learning = createLearning(db, settings.get); // stars ⭐ + the daily learner
   const app = new Hono();
 
   app.use(
@@ -197,7 +202,7 @@ function main(): void {
     if (!address.success) return c.json({ error: "address" }, 400);
     const detail = q.token(address.data);
     if (detail === undefined) return c.json({ error: "unknown" }, 404);
-    return c.json({ ...detail, rules: rules() });
+    return c.json({ ...detail, rules: rules(), request: discover.latestRequest(address.data), ...tokenLearning(learning, address.data) });
   });
 
   // The token's image, downloaded and shrunk by the server (see images.ts).
@@ -241,6 +246,10 @@ function main(): void {
   registerDelivery3(app, { settings, db });
   // Manual simulator + the experimental "En paralelo" tab of Compras (neither is official).
   registerDelivery4(app, { db, getConfig: settings.get });
+  // Any token by hand: DexScreener search + "Analizar" (never official).
+  registerDelivery5(app, discover);
+  // Stars ⭐, affinity and suggested weights (never official until applied by hand in Ajustes).
+  registerLearning(app, { db, learning });
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 

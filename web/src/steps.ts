@@ -8,11 +8,13 @@ import {
   Hourglass,
   Plug,
   PlugZap,
+  ScanSearch,
   ScanText,
   Send,
   ShieldCheck,
   ShieldX,
   ShoppingCart,
+  Star,
   SkipForward,
   TriangleAlert,
   type LucideIcon,
@@ -99,6 +101,18 @@ export function step(item: FeedItem, limits: Rules["security"] | null = null): S
       return { Icon: Plug, tone: "up", label: `conectado a ${SOURCES[String(d.source)] ?? String(d.source)}` };
     case "source_error":
       return { Icon: TriangleAlert, tone: "down", label: `fallo en ${typeof d.step === "string" ? d.step : "una fuente"}` };
+    case "starred":
+      return { Icon: Star, tone: "accent", label: "lo que busco" };
+    case "unstarred":
+      return { Icon: Star, tone: "mute", label: "estrella quitada" };
+    case "manual_analyzed":
+      return { Icon: ScanSearch, tone: "accent", label: `analizado a mano: ${int(num(d.score))} pts` };
+    case "manual_order":
+      return { Icon: Hourglass, tone: "mute", label: "tu orden de compra" };
+    case "manual_buy":
+      return { Icon: ShoppingCart, tone: "accent", label: `tu compra a ${price(num(d.entryPrice))}` };
+    case "manual_sell":
+      return { Icon: ShoppingCart, tone: "mute", label: `tu venta a ${price(num(d.marketPrice))}` };
     default:
       return { Icon: CircleDot, tone: "mute", label: item.type };
   }

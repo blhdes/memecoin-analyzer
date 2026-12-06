@@ -104,6 +104,7 @@ export const SECTION_OPTIONS: Record<string, string> = {
   buys: "Compras",
   strategies: "Formas de comprar en paralelo (no oficial)",
   comparisons: "Comparaciones",
+  stars: "Lo que buscas: estrellas y afinidad (no oficial)",
   market: "Mercado",
   health: "Latido",
 };

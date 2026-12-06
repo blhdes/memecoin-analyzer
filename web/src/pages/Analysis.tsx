@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Comparisons, type FunnelHours } from "../api.ts";
 import { CompareBars, METRIC_TEXT, METRICS, type CompareRow, type Metric } from "../components/CompareBars.tsx";
 import { HourlyFunnel } from "../components/HourlyFunnel.tsx";
+import { StarsSection } from "../components/StarsSection.tsx";
 import { Tabs } from "../components/Tabs.tsx";
 import { int } from "../format.ts";
 
@@ -129,6 +130,8 @@ export function Analysis() {
           </div>
         )}
       </section>
+
+      <StarsSection metric={metric} />
     </div>
   );
 }

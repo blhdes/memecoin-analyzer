@@ -104,6 +104,12 @@ export function evaluate(report: RugReport, dexPaid: boolean, dexPaidAt: string 
   };
 }
 
+/** RugCheck's report + DEX paid for one token, judged with the security rules. Throws if an API fails. */
+export async function checkSecurity(address: string, config: Config): Promise<{ result: SecurityResult; metadataUri: string | undefined }> {
+  const [report, paid] = await Promise.all([fetchRugReport(address), fetchDexPaid(address)]);
+  return { result: evaluate(report, paid.paid, paid.paidAt, config), metadataUri: report.tokenMeta?.uri ?? undefined };
+}
+
 /** A block is one proposal interval (e.g. 30 min); Phase 5 sends the best token of each block. */
 export function currentBlockId(now: Date, intervalMinutes: number): string {
   const ms = intervalMinutes * 60_000;
@@ -122,14 +128,12 @@ export async function screenPending(config: Config, db: Db): Promise<void> {
   for (const [i, token] of pending.entries()) {
     if (i > 0) await new Promise((r) => setTimeout(r, GAP_MS));
     try {
-      const [report, paid] = await Promise.all([fetchRugReport(token.address), fetchDexPaid(token.address)]);
+      const { result, metadataUri } = await checkSecurity(token.address, config);
       health.ok("rugcheck");
       const now = new Date();
-      const result = evaluate(report, paid.paid, paid.paidAt, config);
       db.saveSecurity(token.address, currentBlockId(now, config.proposals.interval_minutes), now, result);
-      const uri = report.tokenMeta?.uri;
-      if (uri !== null && uri !== undefined) db.setMetadataUri(token.address, uri);
-      if (paid.paid) db.setDexPaid(token.address, paid.paidAt, now);
+      if (metadataUri !== undefined) db.setMetadataUri(token.address, metadataUri);
+      if (result.signals.dexPaid) db.setDexPaid(token.address, result.signals.dexPaidAt, now);
       db.logEvent(result.passed ? "passed_security" : "rejected", token.address, {
         symbol: token.symbol,
         reasons: result.reasons,

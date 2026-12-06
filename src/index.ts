@@ -13,6 +13,7 @@ import { processEntries } from "./sim/entry.ts";
 import { createManual, processManualOrders } from "./sim/manual.ts";
 import { formatManualFill } from "./telegram/messages.ts";
 import { createBot } from "./telegram/bot.ts";
+import { startManualAnalysis } from "./manualAnalysis.ts";
 import { recheckDexPaid, startDetection } from "./watchlist.ts";
 
 // Paper trading only: this program never holds keys or sends transactions.
@@ -87,6 +88,8 @@ async function main(): Promise<void> {
       },
     );
   });
+  // Analyses asked for by hand from the panel (any token, never official).
+  const manualAnalysis = startManualAnalysis(config, db);
   const proposals = startProposals(config, db, t, (html, saveAddress) => bot.sendHtml(html, saveAddress));
   const briefing = startBriefing(config, db, t, startedAt, (html) => bot.sendHtml(html));
 
@@ -97,6 +100,7 @@ async function main(): Promise<void> {
     console.log(`[main] ${signal} received, shutting down`);
     briefing.stop();
     proposals.stop();
+    manualAnalysis.stop();
     detection.stop();
     await bot.stop();
     db.setState("running", "0");

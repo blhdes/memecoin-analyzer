@@ -2,6 +2,7 @@ import { Lock, RotateCcw } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import type { ScoreWeights } from "../../../src/analysis/scoreFormula.ts";
 import { api, ApiError, type SettingField } from "../api.ts";
+import { SuggestedWeights } from "../components/SuggestedWeights.tsx";
 import { WhatIf } from "../components/WhatIf.tsx";
 import { SECTION_OPTIONS, SECTIONS, SYSTEM, TEXT } from "../settingsText.ts";
 
@@ -188,6 +189,9 @@ export function Settings() {
   if (fields === null) return <p className="text-mute">Cargando…</p>;
 
   const set = (path: string) => (v: Value): void => setDraft((d) => ({ ...d, [path]: v }));
+  // The stars' suggested weights only fill the form; saving stays a manual, reviewed step.
+  const loadSuggested = (w: Record<string, number>): void =>
+    setDraft((d) => ({ ...d, ...Object.fromEntries(Object.entries(w).map(([k, v]) => [`score.${k}`, v])) }));
   const sectionOf = (f: SettingField): string => (f.locked || SYSTEM.has(f.path) ? "language" : (f.path.split(".")[0] ?? ""));
 
   const save = (): void => {
@@ -237,7 +241,7 @@ export function Settings() {
           </div>
         );
         return (
-          <section key={s.id} aria-labelledby={`sec-${s.id}`} className="panel flex flex-col gap-4">
+          <section key={s.id} id={s.id} aria-labelledby={`sec-${s.id}`} className="panel flex scroll-mt-4 flex-col gap-4">
             <div className="flex flex-col gap-0.5">
               <h2 id={`sec-${s.id}`} className="m-0 text-base font-semibold">
                 {s.title}
@@ -247,7 +251,8 @@ export function Settings() {
             {s.id === "score" ? (
               <div className="grid items-start gap-8 xl:grid-cols-[minmax(0,1fr)_420px]">
                 {grid}
-                <div className="xl:sticky xl:top-4">
+                <div className="flex flex-col gap-4 xl:sticky xl:top-4">
+                  <SuggestedWeights onLoad={loadSuggested} />
                   <WhatIf weights={weights} minScore={Number(draft["proposals.min_score"] ?? 50)} saved={saved} />
                 </div>
               </div>

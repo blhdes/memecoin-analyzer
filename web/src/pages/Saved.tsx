@@ -11,7 +11,7 @@ import { tag } from "../theme.ts";
 // come live from DexScreener (the bot stops taking them 48 h after a buy).
 
 const GENERAL = "general";
-const STATUS: Record<string, string> = { watching: "en vigilancia", dead: "vaciado", expired: "fuera de vigilancia", rejected: "rechazado" };
+const STATUS: Record<string, string> = { watching: "en vigilancia", dead: "vaciado", expired: "fuera de vigilancia", rejected: "rechazado", manual: "analizado a mano" };
 
 /** The server's words when it refuses (e.g. a repeated list name), else a generic line. */
 const problem = (err: unknown): string => (err instanceof ApiError && err.serverMessage !== null ? err.serverMessage : "No se pudo guardar. Mira la consola.");

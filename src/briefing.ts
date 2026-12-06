@@ -7,6 +7,8 @@ import { STRATEGY_IDS, type StrategyStats } from "./sim/strategies.ts";
 import type { PricePoint } from "./sim/tracker.ts";
 import { performance } from "./sim/tracker.ts";
 import { fetchMarkets, fetchSolPrice } from "./sources/dexscreener.ts";
+import { featureInfo, featureValue, qualityWords } from "./learning/labels.ts";
+import { createLearning, MIN_QUALITY, MIN_STARS_MODEL, type LearningReport } from "./learning/train.ts";
 import { escapeHtml } from "./telegram/messages.ts";
 
 // Phase 7: daily briefing (also the bot's daily heartbeat, improvement 14) and daily market
@@ -49,6 +51,26 @@ function strategyLine(label: string, s: StrategyStats, t: Texts): string {
 
 function pointsFor(db: Db, addresses: string[]): Map<string, PricePoint[]> {
   return new Map([...new Set(addresses)].map((a) => [a, db.pricePoints(a)]));
+}
+
+function starsSection(report: LearningReport | null, t: Texts): string {
+  const out = [t.starsTitle];
+  if (report === null || report.note === "no_stars") return [...out, t.starsNone].join("\n");
+  if (report.quality === null && report.note === "few_stars") return [...out, t.starsFew(report.stars, MIN_STARS_MODEL)].join("\n");
+  if (report.note === "few_others") return [...out, t.starsFewOthers].join("\n");
+  out.push(t.starsModel(report.stars, report.others, qualityWords(report.quality), report.note === null));
+  const traits = report.traits.slice(0, 4).map((tr) => {
+    const info = featureInfo(tr.feature);
+    return `${escapeHtml(info.label)} (${featureValue(info.unit, tr.stars)} vs ${featureValue(info.unit, tr.others)})`;
+  });
+  if ((report.quality ?? 0) < MIN_QUALITY) out.push(t.starsNoPattern);
+  else if (traits.length > 0) out.push(t.starsTraits(traits.join(", ")));
+  if (report.reality !== null) {
+    const g = (s: GroupStats): string => (s.n === 0 ? "sin datos" : `${share(s.reached50Pct)} llegan a +50 % (n=${s.n}${s.n < 30 ? `, ${t.fewData}` : ""})`);
+    out.push(t.starsReality(g(report.reality.high), g(report.reality.low)));
+  }
+  if (report.suggested !== null) out.push(t.starsSuggested);
+  return out.join("\n");
 }
 
 export async function buildBriefing(config: Config, db: Db, t: Texts, startedAt: Date, now = new Date()): Promise<string> {
@@ -112,6 +134,8 @@ export async function buildBriefing(config: Config, db: Db, t: Texts, startedAt:
     ].join("\n"));
   }
 
+  if (sections.has("stars")) out.push(starsSection(createLearning(db, () => config).latest().report, t));
+
   if (sections.has("market")) {
     try {
       const sol = await fetchSolPrice();
@@ -154,6 +178,13 @@ export function startBriefing(config: Config, db: Db, t: Texts, startedAt: Date,
       console.error("[briefing] SOL price unavailable for the market context:", err);
     }
     db.saveMarketContext(day, sol?.priceUsd ?? null, f.migrations, { solChange24hPct: sol?.change24hPct, funnel: f });
+
+    // The daily self-improvement: retrain on the stars, so the briefing shows today's lesson.
+    try {
+      createLearning(db, () => config).run("daily", now);
+    } catch (err) {
+      console.error("[briefing] daily training on the stars failed, the briefing goes without it:", err);
+    }
 
     await send(await buildBriefing(config, db, t, startedAt, now));
     db.setState(LAST_DAY_KEY, day);

@@ -349,7 +349,7 @@ export function openQueries(path: string) {
         paused: one("SELECT value AS v FROM bot_state WHERE key = 'paused'") === "1",
         lastEventAt: one("SELECT MAX(at) AS v FROM events"),
         lastSnapshotAt: one("SELECT MAX(taken_at) AS v FROM price_snapshots"),
-        lastMigrationAt: one("SELECT MAX(first_seen_at) AS v FROM tokens"),
+        lastMigrationAt: one("SELECT MAX(first_seen_at) AS v FROM tokens WHERE status != 'manual'"),
         pumpportal: one(
           "SELECT type AS v FROM events WHERE type IN ('source_up','source_down') AND json_extract(data_json,'$.source') = 'pumpportal' ORDER BY id DESC LIMIT 1",
         ),

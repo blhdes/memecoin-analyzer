@@ -32,6 +32,7 @@ export function tokenLinks(t: TokenDetail["token"]): OutLink[] {
   if (web !== null) links.push({ label: "Web", href: web.href, Icon: Globe });
 
   links.push({ label: "RugCheck", href: `https://rugcheck.xyz/tokens/${t.address}`, logo: "/logos/rugcheck.png" });
-  links.push({ label: "pump.fun", href: `https://pump.fun/coin/${t.address}`, logo: "/logos/pumpfun.png" });
+  // Tokens analysed by hand can come from anywhere: pump.fun only for its own (their addresses end in "pump").
+  if (t.status !== "manual" || t.address.endsWith("pump")) links.push({ label: "pump.fun", href: `https://pump.fun/coin/${t.address}`, logo: "/logos/pumpfun.png" });
   return links;
 }

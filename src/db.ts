@@ -6,6 +6,8 @@ import type { ScoreResult } from "./analysis/score.ts";
 import type { SecurityResult, TopHolder } from "./analysis/security.ts";
 import type { EventData, EventType } from "./events.ts";
 import type { EntryCheck, EntrySnapshot } from "./sim/entry.ts";
+import { LEARNING_SCHEMA } from "./learning/stars.ts";
+import { ANALYSIS_REQUESTS_SCHEMA } from "./manualAnalysis.ts";
 import { MANUAL_SCHEMA } from "./sim/manual.ts";
 import type { WatchRow } from "./sim/metrics.ts";
 import type { TokenMetadata } from "./sources/metadata.ts";
@@ -185,7 +187,8 @@ function addMissingColumns(db: DatabaseSync): void {
            SELECT list_name, MIN(saved_at) FROM saved_tokens GROUP BY list_name`);
 }
 
-export type TokenStatus = "watching" | "dead" | "expired" | "rejected";
+// "manual" = analysed by hand from the panel (src/manualAnalysis.ts): never part of the pipeline.
+export type TokenStatus = "watching" | "dead" | "expired" | "rejected" | "manual";
 
 export type SnapshotInput = {
   priceUsd: number;
@@ -297,7 +300,8 @@ export type TokenView = {
 };
 
 // The latest security analysis of each token (one per token today; Phase 5 may add more).
-const LATEST_SECURITY = `a.id = (SELECT MAX(id) FROM analyses WHERE token_address = t.address AND security_json IS NOT NULL)`;
+// Analyses made by hand from the panel (block_id 'manual') never count for the pipeline.
+const LATEST_SECURITY = `a.id = (SELECT MAX(id) FROM analyses WHERE token_address = t.address AND security_json IS NOT NULL AND block_id != 'manual')`;
 
 export type SavedToken = {
   address: string;
@@ -344,11 +348,17 @@ export function openDb(path: string) {
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
   db.exec(MANUAL_SCHEMA);
+  db.exec(ANALYSIS_REQUESTS_SCHEMA);
+  db.exec(LEARNING_SCHEMA);
   addMissingColumns(db);
 
   const insertMigration = db.prepare(
     `INSERT OR IGNORE INTO tokens (address, migrated_at, first_seen_at, migration_signature, status)
      VALUES (?, ?, ?, ?, 'watching')`,
+  );
+  const manualMigrated = db.prepare(
+    `UPDATE tokens SET status = 'watching', status_reason = NULL, migrated_at = ?, first_seen_at = ?, migration_signature = ?
+     WHERE address = ? AND status = 'manual'`,
   );
   const expire = db.prepare(
     `UPDATE tokens SET status = 'expired', status_reason = 'window' WHERE status = 'watching' AND first_seen_at < ?`,
@@ -359,7 +369,8 @@ export function openDb(path: string) {
   );
   const lastSnapshot = db.prepare(
     `SELECT price_usd, liquidity_usd, volume_h1_usd, buys_h1 FROM price_snapshots
-     WHERE token_address = ? ORDER BY taken_at DESC LIMIT 1`,
+     WHERE token_address = ? AND taken_at >= (SELECT first_seen_at FROM tokens WHERE address = token_address)
+     ORDER BY taken_at DESC LIMIT 1`,
   );
   const insertSnapshot = db.prepare(
     `INSERT OR REPLACE INTO price_snapshots
@@ -390,7 +401,7 @@ export function openDb(path: string) {
      LEFT JOIN analyses a ON ${LATEST_SECURITY}
      LEFT JOIN price_snapshots s ON s.token_address = t.address
        AND s.taken_at = (SELECT MAX(taken_at) FROM price_snapshots WHERE token_address = t.address)
-     WHERE t.status = 'watching' OR ? = 0
+     WHERE (t.status = 'watching' OR ? = 0) AND t.status != 'manual'
      ORDER BY t.first_seen_at DESC LIMIT ?`,
   );
 
@@ -427,7 +438,7 @@ export function openDb(path: string) {
   // Improvement 6 (copy detector): same ticker or name seen earlier in the last 7 days.
   const copyOf = db.prepare(
     `SELECT COUNT(*) AS n FROM tokens
-     WHERE address != ? AND first_seen_at < ? AND first_seen_at >= ?
+     WHERE address != ? AND first_seen_at < ? AND first_seen_at >= ? AND status != 'manual'
        AND (lower(symbol) = lower(?) OR lower(name) = lower(?))`,
   );
 
@@ -569,15 +580,19 @@ export function openDb(path: string) {
       return {
         tokens: count("SELECT COUNT(*) AS n FROM tokens"),
         watching: count("SELECT COUNT(*) AS n FROM tokens WHERE status = 'watching'"),
-        last24h: count("SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ?", dayAgo),
+        last24h: count("SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ? AND status != 'manual'", dayAgo),
         analyses: count("SELECT COUNT(*) AS n FROM analyses"),
         simBuys: count("SELECT COUNT(*) AS n FROM sim_buys"),
       };
     },
-    /** Returns false if the token was already stored (no duplicates). */
+    /**
+     * Returns false if the token was already stored (no duplicates). A token I had analysed by hand
+     * before it migrated joins the pipeline now, as a fresh migration (its manual analyses don't count).
+     */
     insertMigration(address: string, signature: string, at: Date): boolean {
       const iso = at.toISOString();
-      return insertMigration.run(address, iso, iso, signature).changes > 0;
+      if (insertMigration.run(address, iso, iso, signature).changes > 0) return true;
+      return Number(manualMigrated.run(iso, iso, signature, address).changes) > 0;
     },
     expireWatchlist(seenBefore: Date): number {
       return Number(expire.run(seenBefore.toISOString()).changes);
@@ -795,11 +810,11 @@ export function openDb(path: string) {
       const iso = since.toISOString();
       const n = (sql: string): number => (db.prepare(sql).get(iso) as { n: number }).n;
       return {
-        migrations: n("SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ?"),
+        migrations: n("SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ? AND status != 'manual'"),
         drained: n("SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ? AND status = 'dead'"),
         candidates: n("SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ? AND candidate_reason IS NOT NULL"),
-        passed: n("SELECT COUNT(*) AS n FROM analyses WHERE analyzed_at >= ? AND decision = 'passed'"),
-        rejected: n("SELECT COUNT(*) AS n FROM analyses WHERE analyzed_at >= ? AND decision = 'rejected'"),
+        passed: n("SELECT COUNT(*) AS n FROM analyses WHERE analyzed_at >= ? AND decision = 'passed' AND block_id != 'manual'"),
+        rejected: n("SELECT COUNT(*) AS n FROM analyses WHERE analyzed_at >= ? AND decision = 'rejected' AND block_id != 'manual'"),
         proposals: n("SELECT COUNT(*) AS n FROM proposals WHERE sent_at >= ?"),
         skippedBlocks: n("SELECT COUNT(*) AS n FROM proposals WHERE block_id >= ? AND skip_reason IS NOT NULL"),
         buysChosen: n("SELECT COUNT(*) AS n FROM sim_buys WHERE bought_at >= ? AND kind = 'chosen'"),

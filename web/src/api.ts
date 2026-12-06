@@ -1,4 +1,5 @@
 import type { ScoreInput } from "../../src/analysis/scoreFormula.ts";
+import type { LearningReport } from "../../src/learning/report.ts";
 import type { StrategyId, StrategyParams, StrategyStats } from "../../src/sim/strategies.ts";
 
 // Calls to the panel's own server. Everything is same-origin, with the session cookie.
@@ -190,6 +191,9 @@ export type TokenDetail = {
   events: FeedItem[];
   lists: string[];
   rules: Rules;
+  request: AnalysisRequest | null; // analyses by hand only
+  starredAt: string | null; // ⭐ "es lo que busco"
+  affinity: Affinity;
 };
 // Delivery 2: Compras, Propuestas, Guardados, Estado.
 export type Period = "24h" | "7d" | "all";
@@ -372,6 +376,43 @@ export type ParallelRow = {
 };
 export type ParallelAnswer = { params: StrategyParams; summary: Record<StrategyId, StrategyStats>; rows: ParallelRow[] };
 
+// Delivery 5: any token by hand (not official).
+export type FoundToken = {
+  address: string;
+  symbol: string;
+  name: string;
+  dexId: string;
+  liquidityUsd: number;
+  marketCapUsd: number | null;
+  volumeH24: number;
+  createdAt: string | null;
+  status: string | null; // null = the bot never saw it
+};
+export type TokenPreview = { symbol: string; name: string; dexId: string; priceUsd: number | null; liquidityUsd: number; marketCapUsd: number | null; volumeH24: number; createdAt: string | null };
+export type AnalysisStep = "queued" | "security" | "narrative" | "done" | "failed";
+export type AnalysisRequest = { id: number; step: AnalysisStep; requestedAt: string; doneAt: string | null; error: string | null };
+
+// Stars ⭐ and the daily learner (not official).
+export type { LearningReport };
+export type Affinity = {
+  value: number | null; // 0–100, null without a model
+  drivers: { feature: string; points: number }[];
+  stars: number;
+  quality: number | null;
+  trainedAt: string | null;
+  minStars: number;
+  solidStars: number;
+};
+export type LearningCard = { address: string; symbol: string | null; name: string | null; status: string; image: boolean; affinity: number | null };
+export type LearningAnswer = {
+  report: LearningReport | null;
+  starred: (LearningCard & { starredAt: string })[];
+  top: LearningCard[];
+  minStars: number;
+  solidStars: number;
+  minQuality: number;
+};
+
 const query = (params: Record<string, string>): string => new URLSearchParams(params).toString();
 const listPath = (name: string): string => `/api/lists/${encodeURIComponent(name)}`;
 
@@ -418,4 +459,12 @@ export const api = {
   sell: (id: number, part: "half" | "all") => call<{ ok: true }>(`/api/trades/${id}/sell`, { method: "POST", body: JSON.stringify({ part }) }),
   cancelOrder: (id: number) => call<{ ok: true }>(`/api/trades/${id}/cancel`, { method: "POST", body: "{}" }),
   parallel: (q: ParallelQuery) => call<ParallelAnswer>(`/api/parallel?${query(q)}`),
+  searchExternal: (q: string) => call<{ results: FoundToken[] }>(`/api/search/external?${query({ q })}`),
+  preview: (address: string) => call<TokenPreview>(`/api/token/${address}/preview`),
+  analyze: (address: string) => call<{ ok: true; request: AnalysisRequest }>(`/api/token/${address}/analyze`, { method: "POST", body: "{}" }),
+  analysisRequest: (address: string) => call<{ request: AnalysisRequest | null }>(`/api/token/${address}/analyze`),
+  star: (address: string) => call<{ ok: true; starredAt: string | null }>(`/api/token/${address}/star`, { method: "POST", body: "{}" }),
+  unstar: (address: string) => call<{ ok: true; starredAt: null }>(`/api/token/${address}/star`, { method: "DELETE" }),
+  learning: () => call<LearningAnswer>("/api/learning"),
+  learningRun: () => call<{ ok: true; report: LearningReport }>("/api/learning/run", { method: "POST", body: "{}" }),
 };

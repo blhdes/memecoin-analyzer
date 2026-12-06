@@ -86,6 +86,20 @@ export function describe(item: FeedItem): Described {
       return { label: "tu compra", tone: "accent", text: `${d.kind === "limit" ? "Se ejecutó tu orden" : "Compraste"}: ${money(num(d.sizeUsd), false)} a ${price(num(d.entryPrice))}.`, meta: "simulador manual, no oficial" };
     case "manual_sell":
       return { label: "tu venta", tone: "accent", text: `Vendiste ${d.part === "half" ? "la mitad" : "todo"} a ${price(num(d.marketPrice))}: recuperas ${money(num(d.proceedsUsd), false)}.`, meta: "simulador manual, no oficial" };
+    case "starred":
+      return { label: "⭐ lo que busco", tone: "accent", text: "Lo marcaste como el tipo de memecoin que buscamos.", meta: "el modelo aprende de esto cada mañana" };
+    case "unstarred":
+      return { label: "estrella quitada", tone: "mute", text: "Le quitaste la estrella.", meta: null };
+    case "manual_analyzed": {
+      const reasons = Array.isArray(d.reasons) ? d.reasons.map((r) => REASONS[String(r)]?.(d) ?? String(r)) : [];
+      const verdict = d.passed === false ? ` No pasaría la seguridad: ${reasons.join("; ") || "seguridad"}.` : " Pasaría la seguridad.";
+      return {
+        label: "analizado a mano",
+        tone: "accent",
+        text: `Lo analizaste a mano: ${int(num(d.score))} pts.${verdict}`,
+        meta: join([str(d.summary) ? `«${str(d.summary)}»` : null, "a mano, no oficial"]),
+      };
+    }
     default:
       return { label: item.type, tone: "mute", text: "", meta: null };
   }

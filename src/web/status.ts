@@ -161,11 +161,14 @@ export function createStatus(db: DatabaseSync, opts: { dbPath: string; getConfig
     // What each source gave us: PumpPortal → migrations, DexScreener → snapshots,
     // RugCheck → security reports, Ollama → token descriptions.
     const work: Record<SourceId, { last: string; hour: string }> = {
-      pumpportal: { last: "SELECT MAX(first_seen_at) AS v FROM tokens", hour: "SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ?" },
+      pumpportal: {
+        last: "SELECT MAX(first_seen_at) AS v FROM tokens WHERE status != 'manual'",
+        hour: "SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ? AND status != 'manual'",
+      },
       market: { last: "SELECT MAX(taken_at) AS v FROM price_snapshots", hour: "SELECT COUNT(*) AS n FROM price_snapshots WHERE taken_at >= ?" },
       rugcheck: {
-        last: "SELECT MAX(analyzed_at) AS v FROM analyses WHERE security_json IS NOT NULL",
-        hour: "SELECT COUNT(*) AS n FROM analyses WHERE security_json IS NOT NULL AND analyzed_at >= ?",
+        last: "SELECT MAX(analyzed_at) AS v FROM analyses WHERE security_json IS NOT NULL AND block_id != 'manual'",
+        hour: "SELECT COUNT(*) AS n FROM analyses WHERE security_json IS NOT NULL AND analyzed_at >= ? AND block_id != 'manual'",
       },
       ollama: { last: "SELECT MAX(at) AS v FROM events WHERE type = 'described'", hour: "SELECT COUNT(*) AS n FROM events WHERE type = 'described' AND at >= ?" },
     };

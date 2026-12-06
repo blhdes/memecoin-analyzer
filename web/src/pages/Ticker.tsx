@@ -1,12 +1,15 @@
 import { Check, Copy } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { api, LoginRequired, type TokenDetail, type Trade } from "../api.ts";
+import { AffinityBlock } from "../components/AffinityBlock.tsx";
 import { CandleChart, type Mark } from "../components/CandleChart.tsx";
+import { ManualBanner, UnknownToken } from "../components/ManualAnalysis.tsx";
 import { SaveMenu } from "../components/SaveMenu.tsx";
+import { StarButton } from "../components/StarButton.tsx";
 import { EntryBlock, HistoryBlock, NarrativeBlock, ProposalsBlock, ScoreBlock, SecurityBlock } from "../components/TickerBlocks.tsx";
 import { TokenAvatar } from "../components/TokenAvatar.tsx";
 import { TradePanel } from "../components/TradePanel.tsx";
-import { ago, int, pct, price, shortAddress, time, usd } from "../format.ts";
+import { ago, dateTime, int, pct, price, shortAddress, time, usd } from "../format.ts";
 import { tokenLinks } from "../links.ts";
 import { isDark, tag } from "../theme.ts";
 
@@ -45,6 +48,7 @@ const SECTIONS: { id: string; label: string }[] = [
   { id: "simulador", label: "Simulador" },
   { id: "seguridad", label: "Seguridad" },
   { id: "puntuacion", label: "Puntuación" },
+  { id: "afinidad", label: "Afinidad ⭐" },
   { id: "ia", label: "IA" },
   { id: "entrada", label: "Entrada" },
   { id: "bloques", label: "Bloques" },
@@ -56,16 +60,27 @@ export function Ticker({ address }: { address: string }) {
   const [missing, setMissing] = useState(false);
   const [view, setView] = useState<"candles" | "dex">("candles");
   const [trades, setTrades] = useState<Trade[]>([]); // my manual trades, for the chart marks
+  const [version, setVersion] = useState(0); // bumped to reload (an analysis by hand finished)
+  const reload = useCallback(() => setVersion((v) => v + 1), []);
 
   useEffect(() => {
     setD(null);
     setMissing(false);
-    api.token(address).then(setD, (err: unknown) => {
-      if (err instanceof LoginRequired) return; // App already switched to the login page
-      console.error("[panel] token failed:", err);
-      setMissing(true);
-    });
   }, [address]);
+
+  useEffect(() => {
+    api.token(address).then(
+      (detail) => {
+        setD(detail);
+        setMissing(false);
+      },
+      (err: unknown) => {
+        if (err instanceof LoginRequired) return; // App already switched to the login page
+        console.error("[panel] token failed:", err);
+        setMissing(true);
+      },
+    );
+  }, [address, version]);
 
   const marks = useMemo<Mark[]>(() => {
     if (d === null) return [];
@@ -85,7 +100,7 @@ export function Ticker({ address }: { address: string }) {
     return m;
   }, [d, trades]);
 
-  if (missing) return <p className="text-mute">No conozco este token: solo guardo los que han migrado desde que el bot está en marcha.</p>;
+  if (missing) return <UnknownToken address={address} onCreated={reload} />;
   if (d === null) return <p className="text-mute">Cargando…</p>;
 
   const t = d.token;
@@ -96,7 +111,8 @@ export function Ticker({ address }: { address: string }) {
   const change = ref !== null && snap !== null ? (snap.price_usd / ref - 1) * 100 : null;
   const peak = ref !== null && watch?.peak_price != null ? (watch.peak_price / ref - 1) * 100 : null;
   const pool = t.pair_address;
-  const sections = SECTIONS.filter((s) => s.id !== "bloques" || d.proposals.length > 0);
+  const byHand = t.status === "manual"; // analysed by hand: no blocks, entry rule or proposals
+  const sections = SECTIONS.filter((s) => (s.id !== "bloques" || d.proposals.length > 0) && (s.id !== "entrada" || !byHand));
 
   return (
     <article className="flex flex-col gap-(--sec)">
@@ -109,14 +125,19 @@ export function Ticker({ address }: { address: string }) {
             </h1>
             <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-sm text-mute">
               <CopyAddress address={t.address} />
-              <span>
-                migró a las {time(t.migrated_at)} · {ago(t.migrated_at)}
-              </span>
+              {byHand ? (
+                <span>{t.migrated_at !== null ? `primer pool ${dateTime(t.migrated_at)} · ${ago(t.migrated_at)}` : "analizado a mano"}</span>
+              ) : (
+                <span>
+                  migró a las {time(t.migrated_at)} · {ago(t.migrated_at)}
+                </span>
+              )}
               {chosen?.sentAt != null && <span className="text-accent">propuesto a las {time(chosen.sentAt)}</span>}
             </div>
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <StarButton address={t.address} starredAt={d.starredAt} onChange={(starredAt) => setD({ ...d, starredAt })} />
           <SaveMenu address={t.address} lists={d.lists} onChange={(lists) => setD({ ...d, lists })} />
           {tokenLinks(t).map((l) => (
             <a key={l.label} href={l.href} target="_blank" rel="noreferrer" className="flex min-h-11 items-center gap-2 rounded-(--radius) bg-surface px-3.5 no-underline">
@@ -127,6 +148,7 @@ export function Ticker({ address }: { address: string }) {
         </div>
       </header>
       {t.description !== null && t.description !== "" && <p className="m-0 -mt-3 max-w-[70ch] text-mute">{t.description}</p>}
+      {byHand && <ManualBanner d={d} onFinished={reload} />}
 
       <nav aria-label="Secciones de la ficha" className="sticky top-0 z-10 -my-2 flex flex-wrap gap-x-5 gap-y-1 bg-bg py-2.5 text-sm">
         {sections.map((s) => (
@@ -152,7 +174,7 @@ export function Ticker({ address }: { address: string }) {
         <Stat
           label="puntuación"
           value={d.analysis?.score != null ? `${int(d.analysis.score)} pts` : "·"}
-          note={chosen !== undefined ? `propuesto con ${int(chosen.score)}` : `mínimo para proponer: ${int(d.rules.minScore)}`}
+          note={byHand ? "a mano: nunca se propone" : chosen !== undefined ? `propuesto con ${int(chosen.score)}` : `mínimo para proponer: ${int(d.rules.minScore)}`}
         />
       </div>
 
@@ -189,8 +211,9 @@ export function Ticker({ address }: { address: string }) {
       <div className="grid grid-cols-1 items-start gap-x-8 gap-y-(--sec) md:grid-cols-2">
         <SecurityBlock a={d.analysis} rules={d.rules.security} />
         <ScoreBlock a={d.analysis} weights={d.rules.score} />
+        <AffinityBlock a={d.affinity} />
         <NarrativeBlock a={d.analysis} />
-        <EntryBlock d={d} />
+        {!byHand && <EntryBlock d={d} />}
         <ProposalsBlock d={d} />
         <HistoryBlock d={d} />
       </div>

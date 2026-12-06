@@ -158,6 +158,16 @@ export const es = {
     decided === 0 ? `${label}: sin datos aún` : `${label}: no compró ninguno de ${decided}`,
   stratNoneClosed: (label: string, bought: number, decided: number) => `${label}: compró ${bought} de ${decided}, ninguna cerrada aún`,
   boughtOf: (bought: number, closed: number) => `compró ${bought} de ${closed} esperas cerradas`,
+  starsTitle: "<b>⭐ Lo que buscas</b> · no oficial (aprende de tus estrellas cada mañana)",
+  starsNone: "Aún no hay estrellas: márcalas en la ficha de un token (⭐ Es lo que busco).",
+  starsFew: (n: number, min: number) => `${n} ${n === 1 ? "estrella" : "estrellas"}: con menos de ${min} el modelo aún no aprende nada.`,
+  starsFewOthers: "Faltan candidatos con los que comparar (se necesitan unos 20 leídos por la IA).",
+  starsModel: (n: number, others: number, quality: string, solid: boolean) =>
+    `${n} estrellas frente a ${others} candidatos · el modelo ${quality}${solid ? "" : " · pocos datos"}`,
+  starsTraits: (list: string) => `Se parecen en: ${list}`,
+  starsNoPattern: "Aún no encuentra un patrón claro en tus estrellas.",
+  starsReality: (high: string, low: string) => `¿Rinden más? (sin contar tus estrellas, al proponer) afinidad alta: ${high} · baja: ${low}`,
+  starsSuggested: "Hay pesos sugeridos para la puntuación: míralos en el portal, Ajustes.",
   briefingMarket: (sol: string, change: string, migrations: number) =>
     `<b>Mercado</b>\nSOL ${sol} $ (${change} en 24 h) · ${migrations} migraciones en 24 h`,
   briefingHealth: (uptimeH: number, cuts: number, errors: number) =>

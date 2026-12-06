@@ -39,9 +39,10 @@ export type Market = {
   sellsM5: number;
   buysH1: number;
   sellsH1: number;
+  createdAt: string | undefined; // earliest pool of the token: roughly when it was created or migrated
 };
 
-function toMarket(pair: Pair): Market {
+function toMarket(pair: Pair, createdMs: number | undefined): Market {
   const price = pair.priceUsd === undefined ? undefined : Number(pair.priceUsd);
   return {
     symbol: pair.baseToken.symbol,
@@ -59,6 +60,7 @@ function toMarket(pair: Pair): Market {
     sellsM5: pair.txns?.m5?.sells ?? 0,
     buysH1: pair.txns?.h1?.buys ?? 0,
     sellsH1: pair.txns?.h1?.sells ?? 0,
+    createdAt: createdMs === undefined ? undefined : new Date(createdMs).toISOString(),
   };
 }
 
@@ -79,6 +81,7 @@ async function fetchBatch(mints: string[], isRetry = false): Promise<unknown[]> 
 // A token can have several pools: prefer PumpSwap (where migrations land), else the deepest one.
 export async function fetchMarkets(mints: string[]): Promise<Map<string, Market>> {
   const best = new Map<string, Pair>();
+  const created = new Map<string, number>();
   for (let i = 0; i < mints.length; i += BATCH_SIZE) {
     const batch = mints.slice(i, i + BATCH_SIZE);
     if (i > 0) await new Promise((r) => setTimeout(r, GAP_MS));
@@ -94,9 +97,65 @@ export async function fetchMarkets(mints: string[]): Promise<Map<string, Market>
       if (!wanted.has(mint)) continue;
       const current = best.get(mint);
       if (current === undefined || isBetter(pair, current)) best.set(mint, pair);
+      const first = created.get(mint);
+      if (pair.pairCreatedAt !== undefined && (first === undefined || pair.pairCreatedAt < first)) created.set(mint, pair.pairCreatedAt);
     }
   }
-  return new Map([...best].map(([mint, pair]) => [mint, toMarket(pair)]));
+  return new Map([...best].map(([mint, pair]) => [mint, toMarket(pair, created.get(mint))]));
+}
+
+// Search by ticker, name or address (panel: tokens the bot never saw). A ticker is not unique:
+// dozens of tokens can share one, so this returns one row per token, deepest pool first, and the
+// user picks (most traded first). DexScreener returns at most 30 pools per search, across every chain.
+const SEARCH_URL = "https://api.dexscreener.com/latest/dex/search?q=";
+const SearchSchema = z.object({ pairs: z.array(z.unknown()).nullish() });
+const SearchPairSchema = PairSchema.extend({ chainId: z.string() });
+
+export type FoundToken = {
+  address: string;
+  symbol: string;
+  name: string;
+  dexId: string;
+  liquidityUsd: number;
+  marketCapUsd: number | undefined;
+  volumeH24: number;
+  createdAt: string | undefined;
+};
+
+export async function searchTokens(query: string): Promise<FoundToken[]> {
+  const q = query.trim();
+  const res = await fetch(SEARCH_URL + encodeURIComponent(q), { signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`DexScreener search answered ${res.status} for "${q}"`);
+  const body = SearchSchema.parse(await res.json());
+  const needle = q.toLowerCase();
+  const found = new Map<string, { pair: Pair; created: number | undefined }>();
+  for (const item of body.pairs ?? []) {
+    const parsed = SearchPairSchema.safeParse(item);
+    if (!parsed.success || parsed.data.chainId !== "solana") continue;
+    const pair = parsed.data;
+    const b = pair.baseToken;
+    // Only pools where the token itself matches, not its quote side (every X/SOL pool for "sol").
+    if (b.address !== q && !b.symbol.toLowerCase().includes(needle) && !b.name.toLowerCase().includes(needle)) continue;
+    const current = found.get(b.address);
+    const created =
+      pair.pairCreatedAt === undefined ? current?.created : Math.min(pair.pairCreatedAt, current?.created ?? Infinity);
+    const deeper = current === undefined || (pair.liquidity?.usd ?? 0) > (current.pair.liquidity?.usd ?? 0);
+    found.set(b.address, { pair: deeper ? pair : (current?.pair ?? pair), created });
+  }
+  return [...found.values()]
+    .map(({ pair, created }): FoundToken => ({
+      address: pair.baseToken.address,
+      symbol: pair.baseToken.symbol,
+      name: pair.baseToken.name,
+      dexId: pair.dexId,
+      liquidityUsd: pair.liquidity?.usd ?? 0,
+      marketCapUsd: pair.marketCap,
+      volumeH24: pair.volume?.h24 ?? 0,
+      createdAt: created === undefined ? undefined : new Date(created).toISOString(),
+    }))
+    // Real trading first: fake tokens can show huge liquidity and market cap, but rarely volume.
+    .sort((a, b) => b.volumeH24 - a.volumeH24 || b.liquidityUsd - a.liquidityUsd)
+    .slice(0, 12);
 }
 
 function isBetter(a: Pair, b: Pair): boolean {

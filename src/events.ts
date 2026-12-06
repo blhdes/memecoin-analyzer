@@ -21,6 +21,9 @@ export type EventType =
   | "unsaved"
   | "manual_order" // manual simulator: I placed a "buy if it drops to…" order
   | "manual_buy" // manual simulator: a buy (now, or a limit order that filled)
-  | "manual_sell";
+  | "manual_sell"
+  | "manual_analyzed" // I asked for an analysis by hand (panel search): not part of the pipeline
+  | "starred" // ⭐ "this is what we're looking for": an example for the daily learner
+  | "unstarred";
 
 export type EventData = Record<string, unknown>;

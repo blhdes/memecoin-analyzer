@@ -57,7 +57,7 @@ function json(text: unknown): unknown {
 export function createAnalysis(raw: DatabaseSync, db: Db, getConfig: () => Config) {
   const analysisOf = raw.prepare(
     `SELECT security_json, narrative_json FROM analyses
-     WHERE token_address = ? AND security_json IS NOT NULL ORDER BY id DESC LIMIT 1`,
+     WHERE token_address = ? AND security_json IS NOT NULL AND block_id != 'manual' ORDER BY id DESC LIMIT 1`,
   );
   const snapshotBefore = raw.prepare(
     `SELECT liquidity_usd, volume_h1_usd, buys_h1, sells_h1 FROM price_snapshots
@@ -92,12 +92,12 @@ export function createAnalysis(raw: DatabaseSync, db: Db, getConfig: () => Confi
         if (b !== undefined) b[stage]++;
       };
       // Tokens count by the hour they migrated (what became of that hour's migrations).
-      for (const r of raw.prepare("SELECT first_seen_at, status, candidate_reason FROM tokens WHERE first_seen_at >= ?").all(since)) {
+      for (const r of raw.prepare("SELECT first_seen_at, status, candidate_reason FROM tokens WHERE first_seen_at >= ? AND status != 'manual'").all(since)) {
         bump(r.first_seen_at, "migrations");
         if (r.status === "dead") bump(r.first_seen_at, "drained");
         if (r.candidate_reason !== null) bump(r.first_seen_at, "candidates");
       }
-      for (const r of raw.prepare("SELECT analyzed_at, decision FROM analyses WHERE analyzed_at >= ? AND security_json IS NOT NULL").all(since)) {
+      for (const r of raw.prepare("SELECT analyzed_at, decision FROM analyses WHERE analyzed_at >= ? AND security_json IS NOT NULL AND block_id != 'manual'").all(since)) {
         if (r.decision === "passed") bump(r.analyzed_at, "passed");
         if (r.decision === "rejected") bump(r.analyzed_at, "rejected");
       }

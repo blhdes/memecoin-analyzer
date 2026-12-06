@@ -50,7 +50,7 @@ tracking:
 briefing:
   time: "09:00"               # daily briefing, local time (HH:MM)
   horizon_hours: 24           # comparisons judge every buy over its first N hours (same span for all)
-  sections: [funnel, buys, comparisons, market, health]   # remove any you don't want; "strategies" adds the experimental ways to buy
+  sections: [funnel, buys, comparisons, stars, market, health]   # remove any you don't want; "strategies" adds the experimental ways to buy; "stars" = what the stars taught (not official)
 
 security:
   max_top_holder_pct: 15      # one wallet (not the pool) holding more than this → rejected
