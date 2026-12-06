@@ -14,16 +14,19 @@ export type ThemeChoice = {
   updown: "verde-rojo" | "azul-naranja";
 };
 
-// Until the workshop line arrives: the workshop's defaults, following the device's light/dark.
+// Chosen in the workshop on 2026-12-06:
+// look=mercado mode=dark --color-accent=#ee2fc5 --font-sans="Space Grotesk" --font-mono="IBM Plex Mono"
+// --text-base=15px density=normal --radius=8px updown=verde-rojo
+// Changing a font here also needs its @fontsource import in styles.css.
 export const THEME: ThemeChoice = {
-  look: "papel",
-  mode: "auto",
-  accent: "#2f5bff",
-  fontSans: "Inter",
-  fontMono: "JetBrains Mono",
-  textBase: 14,
+  look: "mercado",
+  mode: "dark",
+  accent: "#ee2fc5",
+  fontSans: "Space Grotesk",
+  fontMono: "IBM Plex Mono",
+  textBase: 15,
   density: "normal",
-  radius: 0,
+  radius: 8,
   updown: "verde-rojo",
 };
 
@@ -49,7 +52,7 @@ const UPDOWN = {
 const SANS = {
   Inter: "'Inter Variable', Inter, system-ui, sans-serif",
   "IBM Plex Sans": "'IBM Plex Sans', system-ui, sans-serif",
-  "Space Grotesk": "'Space Grotesk', system-ui, sans-serif",
+  "Space Grotesk": "'Space Grotesk Variable', 'Space Grotesk', system-ui, sans-serif",
 };
 const MONO = {
   "JetBrains Mono": "'JetBrains Mono Variable', ui-monospace, monospace",
