@@ -6,6 +6,7 @@ import type { ScoreResult } from "./analysis/score.ts";
 import type { SecurityResult, TopHolder } from "./analysis/security.ts";
 import type { EventData, EventType } from "./events.ts";
 import type { EntryCheck, EntrySnapshot } from "./sim/entry.ts";
+import type { WatchRow } from "./sim/metrics.ts";
 import type { TokenMetadata } from "./sources/metadata.ts";
 
 // All timestamps are UTC ISO strings. Every candidate is stored, not only the chosen ones
@@ -294,6 +295,31 @@ export type SavedToken = {
   market_cap_usd: number | null;
 };
 
+export type BuyRow = {
+  token_address: string;
+  symbol: string | null;
+  dex_url: string | null;
+  kind: "chosen" | "control";
+  rank: number | null;
+  bought_at: string;
+  entry_price: number;
+  size_usd: number;
+};
+
+export type Funnel = {
+  migrations: number;
+  drained: number;
+  candidates: number;
+  passed: number;
+  rejected: number;
+  proposals: number;
+  skippedBlocks: number;
+  buysChosen: number;
+  buysOthers: number;
+  noEntry: number;
+  waiting: number;
+};
+
 export type Db = ReturnType<typeof openDb>;
 
 export function openDb(path: string) {
@@ -471,6 +497,28 @@ export function openDb(path: string) {
      ORDER BY st.saved_at DESC LIMIT ?`,
   );
 
+  const buys = db.prepare(
+    `SELECT b.token_address, t.symbol, t.dex_url, b.kind, b.rank, b.bought_at, b.entry_price, b.size_usd
+     FROM sim_buys b JOIN tokens t ON t.address = b.token_address
+     WHERE b.kind = 'chosen' OR ? = 1
+     ORDER BY b.bought_at DESC LIMIT ?`,
+  );
+  const watchRows = db.prepare(
+    `SELECT w.token_address, w.block_id, w.kind, w.rank, w.started_at, w.start_price_usd, w.status,
+            w.whales_exited_pp, b.bought_at, b.entry_price, b.size_usd
+     FROM entry_watch w LEFT JOIN sim_buys b ON b.watch_id = w.id`,
+  );
+  const pricePoints = db.prepare(
+    "SELECT taken_at, price_usd FROM price_snapshots WHERE token_address = ? ORDER BY taken_at",
+  );
+  const oldBuys = db.prepare("SELECT DISTINCT token_address AS address FROM sim_buys WHERE bought_at < ?");
+  const saveMarket = db.prepare(
+    `INSERT INTO market_context (day, sol_price_usd, migrations, notes_json) VALUES (?, ?, ?, ?)
+     ON CONFLICT(day) DO UPDATE SET sol_price_usd = excluded.sol_price_usd, migrations = excluded.migrations,
+       notes_json = excluded.notes_json`,
+  );
+  const eventCounts = db.prepare("SELECT type, COUNT(*) AS n FROM events WHERE at >= ? GROUP BY type");
+
   const getState = db.prepare("SELECT value FROM bot_state WHERE key = ?");
   const setState = db.prepare(
     "INSERT INTO bot_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -478,6 +526,12 @@ export function openDb(path: string) {
 
   return {
     raw: db,
+    getState(key: string): string | undefined {
+      return (getState.get(key) as { value: string } | undefined)?.value;
+    },
+    setState(key: string, value: string): void {
+      setState.run(key, value);
+    },
     isPaused(): boolean {
       const row = getState.get("paused") as { value: string } | undefined;
       return row?.value === "1";
@@ -680,6 +734,47 @@ export function openDb(path: string) {
     },
     savedTokens(limit: number, list = "general"): SavedToken[] {
       return savedTokens.all(list, limit) as SavedToken[];
+    },
+    /** Simulated buys, newest first; only the chosen ones unless `all`. */
+    buys(limit: number, all: boolean): BuyRow[] {
+      return buys.all(all ? 1 : 0, limit) as BuyRow[];
+    },
+    watchRows(): WatchRow[] {
+      return watchRows.all() as WatchRow[];
+    },
+    pricePoints(address: string): { at: number; price: number }[] {
+      return (pricePoints.all(address) as { taken_at: string; price_usd: number }[]).map((r) => ({
+        at: Date.parse(r.taken_at),
+        price: r.price_usd,
+      }));
+    },
+    /** Tokens bought before `before` (out of the 5-min tracking): they get one price a day. */
+    oldBuyTokens(before: Date): string[] {
+      return (oldBuys.all(before.toISOString()) as { address: string }[]).map((r) => r.address);
+    },
+    saveMarketContext(day: string, solPriceUsd: number | null, migrations: number, notes: Record<string, unknown>): void {
+      saveMarket.run(day, solPriceUsd, migrations, JSON.stringify(notes));
+    },
+    eventCounts(since: Date): Record<string, number> {
+      const rows = eventCounts.all(since.toISOString()) as { type: string; n: number }[];
+      return Object.fromEntries(rows.map((r) => [r.type, r.n]));
+    },
+    funnel(since: Date): Funnel {
+      const iso = since.toISOString();
+      const n = (sql: string): number => (db.prepare(sql).get(iso) as { n: number }).n;
+      return {
+        migrations: n("SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ?"),
+        drained: n("SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ? AND status = 'dead'"),
+        candidates: n("SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ? AND candidate_reason IS NOT NULL"),
+        passed: n("SELECT COUNT(*) AS n FROM analyses WHERE analyzed_at >= ? AND decision = 'passed'"),
+        rejected: n("SELECT COUNT(*) AS n FROM analyses WHERE analyzed_at >= ? AND decision = 'rejected'"),
+        proposals: n("SELECT COUNT(*) AS n FROM proposals WHERE sent_at >= ?"),
+        skippedBlocks: n("SELECT COUNT(*) AS n FROM proposals WHERE block_id >= ? AND skip_reason IS NOT NULL"),
+        buysChosen: n("SELECT COUNT(*) AS n FROM sim_buys WHERE bought_at >= ? AND kind = 'chosen'"),
+        buysOthers: n("SELECT COUNT(*) AS n FROM sim_buys WHERE bought_at >= ? AND kind = 'control'"),
+        noEntry: n("SELECT COUNT(*) AS n FROM entry_watch WHERE closed_at >= ? AND status = 'no_entry'"),
+        waiting: (db.prepare("SELECT COUNT(*) AS n FROM entry_watch WHERE status = 'waiting'").get() as { n: number }).n,
+      };
     },
     recentTokens(limit: number, onlyWatching: boolean): RecentToken[] {
       return recent.all(onlyWatching ? 1 : 0, limit) as RecentToken[];

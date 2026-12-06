@@ -40,6 +40,8 @@ const ConfigSchema = z.object({
   }),
   briefing: z.object({
     time: hhmm,
+    horizon_hours: z.number().int().min(1).max(168),
+    sections: z.array(z.enum(["funnel", "buys", "comparisons", "market", "health"])).min(1),
   }),
   security: z.object({
     max_top_holder_pct: z.number().min(0).max(100),

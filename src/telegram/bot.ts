@@ -3,7 +3,9 @@ import { stringify } from "yaml";
 import type { Config } from "../config.ts";
 import type { Db, RecentToken, SavedToken } from "../db.ts";
 import type { Texts } from "../i18n/es.ts";
-import { escapeHtml, formatTop, formatUsd } from "./messages.ts";
+import { buildBriefing, formatPct } from "../briefing.ts";
+import { performance } from "../sim/tracker.ts";
+import { escapeHtml, formatPrice, formatTop, formatUsd } from "./messages.ts";
 
 type BotDeps = {
   token: string;
@@ -178,6 +180,32 @@ export function createBot({ token, chatId, config, db, t, startedAt }: BotDeps) 
     if (!db.unsaveToken(address)) return ctx.reply(t.notSaved);
     db.logEvent("unsaved", address, { via: "telegram_command" });
     await ctx.reply(t.unsavedToast);
+  });
+
+  // /compras → simulated buys of chosen tokens; /compras todas → every ranked candidate too.
+  bot.command("compras", async (ctx) => {
+    const all = ctx.match.trim().toLowerCase() === "todas";
+    const rows = db.buys(all ? 15 : 10, all);
+    if (rows.length === 0) return ctx.reply(t.buysEmpty);
+    const now = Date.now();
+    const lines = rows.map((b) => {
+      const p = performance(b.entry_price, b.size_usd, Date.parse(b.bought_at), db.pricePoints(b.token_address), now, Infinity);
+      const name = `$${escapeHtml(b.symbol ?? `${b.token_address.slice(0, 6)}…`)}`;
+      const label = b.dex_url !== null ? `<a href="${escapeHtml(b.dex_url)}">${name}</a>` : name;
+      const ago = t.minutesAgo(Math.floor((now - Date.parse(b.bought_at)) / 60_000));
+      return t.buyLine(label, all ? ` #${b.rank ?? "?"}` : "", formatPrice(b.entry_price), formatPct(p.pnlPct), formatPct(p.peakPct), ago);
+    });
+    await ctx.reply(`${t.buysTitle(all)}\n\n${lines.join("\n")}`, {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
+  });
+
+  bot.command("briefing", async (ctx) => {
+    await ctx.reply(await buildBriefing(config, db, t, startedAt), {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
   });
 
   bot.command("top", async (ctx) => {

@@ -131,3 +131,27 @@ export async function fetchDexPaid(mint: string): Promise<DexPaid> {
     paidAt: profile?.paymentTimestamp === undefined ? undefined : new Date(profile.paymentTimestamp).toISOString(),
   };
 }
+
+// SOL price for the daily market context (improvement 8): SOL/stablecoin pool with most liquidity.
+const SOL_MINT = "So11111111111111111111111111111111111111112";
+
+const SolPairSchema = z.object({
+  baseToken: z.object({ address: z.string() }),
+  quoteToken: z.object({ symbol: z.string() }),
+  priceUsd: z.string(),
+  liquidity: z.object({ usd: z.number().optional() }).optional(),
+  priceChange: z.object({ h24: z.number().optional() }).partial().optional(),
+});
+
+export async function fetchSolPrice(): Promise<{ priceUsd: number; change24hPct: number | undefined }> {
+  const pairs = (await fetchBatch([SOL_MINT]))
+    .map((item) => SolPairSchema.safeParse(item))
+    .flatMap((r) => (r.success ? [r.data] : []))
+    .filter((p) => p.baseToken.address === SOL_MINT && ["USDC", "USDT"].includes(p.quoteToken.symbol))
+    .sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0));
+  const best = pairs[0];
+  if (best === undefined) throw new Error("DexScreener returned no SOL/stablecoin pool");
+  const price = Number(best.priceUsd);
+  if (!Number.isFinite(price)) throw new Error(`DexScreener SOL price is not a number: ${best.priceUsd}`);
+  return { priceUsd: price, change24hPct: best.priceChange?.h24 };
+}

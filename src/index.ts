@@ -4,6 +4,7 @@ import { es } from "./i18n/es.ts";
 import { analyzePending } from "./analysis/narrative.ts";
 import { rescoreWatching } from "./analysis/score.ts";
 import { screenPending } from "./analysis/security.ts";
+import { startBriefing } from "./briefing.ts";
 import { startProposals } from "./proposals.ts";
 import { processEntries } from "./sim/entry.ts";
 import { createBot } from "./telegram/bot.ts";
@@ -16,6 +17,7 @@ async function main(): Promise<void> {
   const env = loadEnv();
   const db = openDb(config.database.path);
   const t = es; // config.language: only Spanish exists for now
+  const startedAt = new Date();
 
   const bot = createBot({
     token: env.TELEGRAM_BOT_TOKEN,
@@ -23,7 +25,7 @@ async function main(): Promise<void> {
     config,
     db,
     t,
-    startedAt: new Date(),
+    startedAt,
   });
   await bot.start();
   if (env.TELEGRAM_CHAT_ID === undefined) {
@@ -44,12 +46,14 @@ async function main(): Promise<void> {
     await processEntries(config, db, t, (html, saveAddress) => bot.sendHtml(html, saveAddress));
   });
   const proposals = startProposals(config, db, t, (html, saveAddress) => bot.sendHtml(html, saveAddress));
+  const briefing = startBriefing(config, db, t, startedAt, (html) => bot.sendHtml(html));
 
   let stopping = false;
   const shutdown = async (signal: string): Promise<void> => {
     if (stopping) return;
     stopping = true;
     console.log(`[main] ${signal} received, shutting down`);
+    briefing.stop();
     proposals.stop();
     detection.stop();
     await bot.stop();

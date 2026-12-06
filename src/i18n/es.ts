@@ -12,6 +12,8 @@ export const es = {
     guardados: "Mi watchlist personal",
     guardar: "Guardar un token: /guardar <dirección>",
     quitar: "Quitar un token: /quitar <dirección>",
+    compras: "Compras simuladas (/compras todas: también el resto)",
+    briefing: "El briefing diario, ahora",
   },
   started: "🟢 Bot arrancado.",
   stopping: "🔴 Bot detenido.",
@@ -113,6 +115,45 @@ export const es = {
   savedEmpty: "Aún no has guardado ningún token. Usa ⭐ Guardar en una propuesta o /guardar <dirección>.",
   savedAgo: (min: number) =>
     min < 60 ? `guardado hace ${min} min` : min < 1440 ? `guardado hace ${Math.floor(min / 60)} h` : `guardado hace ${Math.floor(min / 1440)} d`,
+  briefingTitle: (date: string) => `📋 <b>Briefing</b> · ${date}`,
+  briefingFunnel: (f: { migrations: number; drained: number; candidates: number; passed: number; rejected: number; proposals: number; skippedBlocks: number }) =>
+    `<b>Embudo 24 h</b>\n${f.migrations} migraciones (${f.drained} vaciadas) → ${f.candidates} candidatos → ` +
+    `${f.passed} pasan seguridad (${f.rejected} rechazados) → ${f.proposals} propuestas (${f.skippedBlocks} bloques sin envío)`,
+  briefingBuys: (f: { buysChosen: number; buysOthers: number; noEntry: number; waiting: number }, total: number,
+    invested: number, value: number, pnl: string, best: string, worst: string) =>
+    `<b>Compras simuladas 24 h</b>\nElegidos ${f.buysChosen} · resto ${f.buysOthers} · sin entrada ${f.noEntry} · esperando ${f.waiting}\n` +
+    (total === 0
+      ? "Aún no hay compras de elegidos."
+      : `Elegidos desde el inicio (${total}): ${invested.toFixed(0)} $ → ${value.toFixed(2)} $ (${pnl}) · mejor ${best} · peor ${worst}`),
+  compTitle: (h: number) => `<b>Comparaciones</b> (cada compra juzgada en sus primeras ${h} h, solo las que ya las cumplieron)`,
+  compAlgorithm: "¿Acierta el algoritmo?",
+  compRule: "¿Ayuda la regla de entrada?",
+  compMinScore: (min: number) => `¿Acierta el mínimo de ${min} pts?`,
+  compWhales: "¿Mejor si las ballenas ya salieron?",
+  groupChosen: "Elegido",
+  groupSecondThird: "2º y 3º",
+  groupRandomPeer: "Sorteado del bloque",
+  groupRest: "4º en adelante",
+  groupAtProposal: "Comprar al proponer",
+  groupWithRule: "Con la regla",
+  groupNotBought: "Los que la regla no compró (al proponer)",
+  groupChosenAtProposal: "Elegidos (al proponer)",
+  groupBestSkipped: "Mejores de bloques sin propuesta (al proponer)",
+  groupWhalesExited: "Ballenas salieron",
+  groupWhalesStayed: "Ballenas se quedaron",
+  statsLine: (label: string, n: number, peak: string, r50: string, r100: string, horizon: string) =>
+    `${label} (n=${n}): máx mediano ${peak} · llegó a +50 %: ${r50} · a +100 %: ${r100} · al final ${horizon}`,
+  statsEmpty: (label: string) => `${label}: sin datos aún`,
+  fewData: "pocos datos",
+  boughtOf: (bought: number, closed: number) => `compró ${bought} de ${closed} esperas cerradas`,
+  briefingMarket: (sol: string, change: string, migrations: number) =>
+    `<b>Mercado</b>\nSOL ${sol} $ (${change} en 24 h) · ${migrations} migraciones en 24 h`,
+  briefingHealth: (uptimeH: number, cuts: number, errors: number) =>
+    `<b>Latido</b>\n🟢 Encendido desde hace ${uptimeH} h · cortes de PumpPortal: ${cuts} · errores de mercado: ${errors}`,
+  buysTitle: (all: boolean) => (all ? "<b>Compras simuladas</b> (todas)" : "<b>Compras simuladas</b> (elegidos)"),
+  buysEmpty: "Aún no hay compras simuladas.",
+  buyLine: (name: string, rank: string, entry: string, now: string, peak: string, ago: string) =>
+    `🛒 ${name}${rank} · entrada ${entry} · ahora ${now} · máx ${peak} · ${ago}`,
   simBuyTitle: "Compra simulada",
   simBuyFill: (size: number, price: string, market: string, fee: number, impact: number) =>
     `${size} $ a ${price} (mercado ${market} + comisión ${fee} % + impacto ${impact} %)`,
