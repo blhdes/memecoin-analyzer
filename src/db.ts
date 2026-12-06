@@ -158,6 +158,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["entry_watch", "holders_at", "TEXT"], // when holders_json was taken
   ["entry_watch", "last_big_sell_at", "TEXT"], // last time a top-10 holder was seen selling big
   ["entry_watch", "whales_exited_pp", "REAL"], // top-10 share lost since the security check (points)
+  // Phase 8: web panel
+  ["tokens", "image_url", "TEXT"], // from the metadata; '' = the metadata has no image
 ];
 
 function addMissingColumns(db: DatabaseSync): void {
@@ -380,8 +382,9 @@ export function openDb(path: string) {
 
   const setMetadataUri = db.prepare("UPDATE tokens SET metadata_uri = ? WHERE address = ?");
   const saveMetadata = db.prepare(
-    "UPDATE tokens SET metadata_uri = ?, description = ?, website = ?, twitter = ?, telegram = ? WHERE address = ?",
+    "UPDATE tokens SET metadata_uri = ?, description = ?, website = ?, twitter = ?, telegram = ?, image_url = ? WHERE address = ?",
   );
+  const setImageUrl = db.prepare("UPDATE tokens SET image_url = ? WHERE address = ?");
   const setDexPaid = db.prepare(
     "UPDATE tokens SET dex_paid_at = ?, dex_paid_seen_at = ? WHERE address = ? AND dex_paid_at IS NULL",
   );
@@ -605,7 +608,11 @@ export function openDb(path: string) {
       setMetadataUri.run(uri, address);
     },
     saveMetadata(address: string, uri: string, m: TokenMetadata): void {
-      saveMetadata.run(uri, m.description ?? null, m.website ?? null, m.twitter ?? null, m.telegram ?? null, address);
+      saveMetadata.run(uri, m.description ?? null, m.website ?? null, m.twitter ?? null, m.telegram ?? null, m.image ?? "", address);
+    },
+    /** The web panel fills this in for tokens whose metadata the bot never read ('' = no image). */
+    setImageUrl(address: string, url: string): void {
+      setImageUrl.run(url, address);
     },
     /** Returns true only the first time (the token wasn't marked as paid yet). */
     setDexPaid(address: string, paidAt: string | undefined, seenAt: Date): boolean {

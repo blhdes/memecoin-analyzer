@@ -20,6 +20,7 @@ const MetadataSchema = z.object({
   twitter: z.string().nullish(),
   telegram: z.string().nullish(),
   website: z.string().nullish(),
+  image: z.string().nullish(),
 });
 
 export type TokenMetadata = {
@@ -27,6 +28,7 @@ export type TokenMetadata = {
   twitter: string | undefined;
   telegram: string | undefined;
   website: string | undefined;
+  image: string | undefined;
 };
 
 export type SiteExcerpt = { url: string; title: string | undefined; description: string | undefined; text: string };
@@ -49,8 +51,13 @@ async function assertPublicUrl(url: URL): Promise<void> {
   if (addresses.some(isPrivateAddress)) throw new Error(`${host} points to a private address`);
 }
 
-/** GET with redirects checked one by one and a size cap. */
-async function fetchText(rawUrl: string, timeoutMs: number): Promise<{ url: string; body: string }> {
+/** GET with redirects checked one by one and a size cap (`tooBig`: what to do past `maxBytes`). */
+async function fetchLimited(
+  rawUrl: string,
+  timeoutMs: number,
+  maxBytes: number,
+  tooBig: "cut" | "fail",
+): Promise<{ url: string; bytes: Buffer }> {
   let url = new URL(rawUrl);
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     await assertPublicUrl(url);
@@ -66,19 +73,59 @@ async function fetchText(rawUrl: string, timeoutMs: number): Promise<{ url: stri
     }
     if (!res.ok) throw new Error(`${url.hostname} answered ${res.status}`);
     const reader = res.body?.getReader();
-    if (reader === undefined) return { url: url.href, body: "" };
+    if (reader === undefined) return { url: url.href, bytes: Buffer.alloc(0) };
     const chunks: Uint8Array[] = [];
     let size = 0;
-    while (size < MAX_BYTES) {
+    while (size <= maxBytes) {
       const { done, value } = await reader.read();
       if (done) break;
       chunks.push(value);
       size += value.length;
     }
     await reader.cancel();
-    return { url: url.href, body: new TextDecoder().decode(Buffer.concat(chunks)).slice(0, MAX_BYTES) };
+    if (size > maxBytes && tooBig === "fail") throw new Error(`${url.hostname} sent more than ${maxBytes} bytes`);
+    return { url: url.href, bytes: Buffer.concat(chunks).subarray(0, maxBytes) };
   }
   throw new Error(`too many redirects for ${rawUrl}`);
+}
+
+async function fetchText(rawUrl: string, timeoutMs: number): Promise<{ url: string; body: string }> {
+  const { url, bytes } = await fetchLimited(rawUrl, timeoutMs, MAX_BYTES, "cut");
+  return { url, body: new TextDecoder().decode(bytes) };
+}
+
+/** IPFS links rewritten to gateways that answer (ipfs.io rate-limits); other links as they are. */
+function viaGateways(uri: string): string[] {
+  const cid = uri.match(/\/ipfs\/([A-Za-z0-9]+)/)?.[1] ?? uri.match(/^ipfs:\/\/([A-Za-z0-9]+)/)?.[1];
+  return cid === undefined ? [uri] : IPFS_GATEWAYS.map((g) => g + cid);
+}
+
+const IMAGE_MAX_BYTES = 5_000_000;
+// Only plain bitmap formats, recognized by their first bytes (never SVG: it can carry scripts).
+const IMAGE_MAGIC: [type: string, bytes: number[], offset?: number][] = [
+  ["png", [0x89, 0x50, 0x4e, 0x47]],
+  ["jpeg", [0xff, 0xd8, 0xff]],
+  ["gif", [0x47, 0x49, 0x46, 0x38]],
+  ["webp", [0x57, 0x45, 0x42, 0x50], 8],
+];
+
+export function imageType(bytes: Buffer): string | undefined {
+  return IMAGE_MAGIC.find(([, magic, offset = 0]) => magic.every((b, i) => bytes[offset + i] === b))?.[0];
+}
+
+/** The token's image (an untrusted URL from its metadata): bitmap formats only, 5 MB at most. */
+export async function fetchImage(uri: string): Promise<Buffer> {
+  let lastError: unknown;
+  for (const url of viaGateways(uri)) {
+    try {
+      const { bytes } = await fetchLimited(url, 15_000, IMAGE_MAX_BYTES, "fail");
+      if (imageType(bytes) === undefined) throw new Error("not a PNG, JPEG, GIF or WebP image");
+      return bytes;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw new Error(`could not read image ${uri}: ${String(lastError)}`);
 }
 
 function clean(value: string | null | undefined): string | undefined {
@@ -87,10 +134,8 @@ function clean(value: string | null | undefined): string | undefined {
 }
 
 export async function fetchMetadata(uri: string): Promise<TokenMetadata> {
-  const cid = uri.match(/\/ipfs\/([A-Za-z0-9]+)/)?.[1];
-  const candidates = cid === undefined ? [uri] : IPFS_GATEWAYS.map((g) => g + cid);
   let lastError: unknown;
-  for (const url of candidates) {
+  for (const url of viaGateways(uri)) {
     try {
       const { body } = await fetchText(url, 15_000);
       const parsed = MetadataSchema.safeParse(JSON.parse(body));
@@ -101,6 +146,7 @@ export async function fetchMetadata(uri: string): Promise<TokenMetadata> {
         twitter: clean(m.twitter),
         telegram: clean(m.telegram),
         website: clean(m.website),
+        image: clean(m.image),
       };
     } catch (err) {
       lastError = err;

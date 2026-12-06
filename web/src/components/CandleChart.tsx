@@ -1,5 +1,6 @@
 import {
   CandlestickSeries,
+  ColorType,
   createChart,
   createSeriesMarkers,
   LineSeries,
@@ -47,13 +48,13 @@ export function CandleChart({ address, marks, refPrice }: { address: string; mar
     const c = themeColors(isDark());
     const chart = createChart(el, {
       autoSize: true,
-      layout: { background: { color: c.bg }, textColor: c.mute, fontFamily: getComputedStyle(el).fontFamily },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: c.mute, fontFamily: getComputedStyle(el).fontFamily },
       grid: { vertLines: { color: c.grid }, horzLines: { color: c.grid } },
       rightPriceScale: { borderVisible: false },
       timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
       crosshair: { vertLine: { color: c.mute }, horzLine: { color: c.mute } },
     });
-    const priceFormat = { type: "custom" as const, formatter: (p: number) => price(p).replace(" $", ""), minMove: 1e-12 };
+    const priceFormat = { type: "custom" as const, formatter: (p: number) => (Math.abs(p) < 1e-15 ? "0" : price(p).replace(" $", "")), minMove: 1e-12 }; // ~0 is float noise for 0
 
     let times: number[] = [];
     let step = 300;
@@ -111,8 +112,16 @@ export function CandleChart({ address, marks, refPrice }: { address: string; mar
             </button>
           ))}
         </div>
-        <span className="text-mute">
-          {answer?.source === "snapshots" ? "Nuestras fotos de precio (GeckoTerminal no respondió)" : "GeckoTerminal"} · hora de Madrid
+        <span className="flex items-center gap-1.5 text-mute">
+          {answer?.source === "snapshots" ? (
+            "Nuestras fotos de precio (GeckoTerminal no respondió)"
+          ) : (
+            <>
+              <img src="/logos/geckoterminal.png" alt="" width={16} height={16} className="rounded-[4px]" />
+              GeckoTerminal
+            </>
+          )}{" "}
+          · hora de Madrid
         </span>
       </div>
       {error !== null && <p className="text-down">{error}</p>}

@@ -36,7 +36,66 @@ export type Funnel = {
   waiting: number;
 };
 export type Status = { paused: boolean; lastEventAt: string | null; lastSnapshotAt: string | null; lastMigrationAt: string | null; pumpportal: string | null; bot: string };
-export type SearchResult = { address: string; symbol: string | null; name: string | null; status: string; status_reason: string | null; migrated_at: string | null; score: number | null };
+export type SearchResult = { address: string; symbol: string | null; name: string | null; status: string; status_reason: string | null; migrated_at: string | null; score: number | null; image: boolean };
+
+/** The entry rule's latest evaluation (src/sim/entry.ts), as the bot stored it. */
+export type EntryCheck = {
+  ok: boolean;
+  conditions: Record<"enough_data" | "dropped" | "sideways" | "accumulation" | "alive", boolean>;
+  details: { dropFromPeakPct: number; rangePct: number | null; buyShare: number; liquidityDropPct: number; snapshots: number };
+  holders?: { recentSellers: number; lastBigSellAt: string | null; whalesExitedPp: number; cleanWindow: boolean };
+  at?: string;
+};
+export type WatchInfo = {
+  kind: string;
+  rank: number | null;
+  status: string;
+  startedAt: string;
+  deadline: string;
+  closedAt: string | null;
+  startPrice: number | null;
+  changePct: number | null;
+  peakPct: number | null;
+  peakAt: string | null;
+  entryPrice: number | null;
+  boughtAt: string | null;
+  lastCheck: EntryCheck | null;
+  holdersAt: string | null;
+  lastBigSellAt: string | null;
+};
+export type TokenSummary = {
+  address: string;
+  symbol: string | null;
+  name: string | null;
+  status: string;
+  image: boolean;
+  score: number | null;
+  price: number | null;
+  liquidity: number | null;
+  topHolderPct: number | null;
+  top10Pct: number | null;
+  insiders: number | null;
+  holders: number | null;
+  watch: WatchInfo | null;
+  spark: number[] | null;
+};
+export type FeedPage = { items: FeedItem[]; tokens: Record<string, TokenSummary> };
+/** The thresholds from config.yaml that each value is compared against. */
+export type Rules = {
+  security: { max_top_holder_pct: number; max_top10_pct: number; min_lp_locked_pct: number };
+  entry: {
+    max_wait_hours: number;
+    window_minutes: number;
+    min_drop_from_peak_pct: number;
+    max_range_pct: number;
+    min_buy_share: number;
+    max_liquidity_drop_pct: number;
+    max_holder_sell_pct: number;
+    fee_pct: number;
+  };
+  score: Record<string, number>;
+  minScore: number;
+};
 
 export type Security = {
   passed: boolean;
@@ -44,6 +103,7 @@ export type Security = {
   signals: {
     dexPaid?: boolean;
     rugcheckScore?: number;
+    creatorHolds?: boolean;
     lpLockedPct?: number | null;
     topHolderPct?: number | null;
     top10Pct?: number | null;
@@ -79,14 +139,33 @@ export type TokenDetail = {
     twitter: string | null;
     telegram: string | null;
     dex_paid_at: string | null;
+    image: boolean;
   };
   analysis: { score: number | null; decision: string; reason: string | null; analyzedAt: string; security: Security | null; narrative: Narrative | null; scoreParts: Record<string, number> | null } | null;
   snapshot: { taken_at: string; price_usd: number; liquidity_usd: number | null; market_cap_usd: number | null; volume_h1_usd: number | null } | null;
   proposals: { blockId: string; chosen: boolean; score: number | null; sentAt: string | null; skipReason: string | null; candidates: { address: string; symbol: string | null; score: number }[] | null }[];
-  watches: { id: number; block_id: string; kind: string; rank: number | null; started_at: string; deadline: string; start_price_usd: number | null; status: string; status_reason: string | null; closed_at: string | null; whales_exited_pp: number | null }[];
+  watches: {
+    id: number;
+    block_id: string;
+    kind: string;
+    rank: number | null;
+    started_at: string;
+    deadline: string;
+    start_price_usd: number | null;
+    status: string;
+    status_reason: string | null;
+    closed_at: string | null;
+    whales_exited_pp: number | null;
+    last_big_sell_at: string | null;
+    holders_at: string | null;
+    lastCheck: EntryCheck | null;
+    peak_price: number | null;
+    peak_at: string | null;
+  }[];
   buys: { id: number; bought_at: string; entry_price: number; size_usd: number; kind: string; rank: number | null }[];
   events: FeedItem[];
   lists: string[];
+  rules: Rules;
 };
 export type Candle = { time: number; open: number; high: number; low: number; close: number; volume: number };
 export type CandlesAnswer =
@@ -97,8 +176,10 @@ export const api = {
   session: () => call<{ ok: true }>("/api/session"),
   logout: () => call<{ ok: true }>("/api/logout", { method: "POST", body: "{}" }),
   feed: (filter: FeedFilter, before?: number) =>
-    call<{ items: FeedItem[] }>(`/api/feed?filter=${filter}${before === undefined ? "" : `&before=${before}`}`),
-  today: () => call<{ since: string; funnel: Funnel }>("/api/today"),
+    call<FeedPage>(`/api/feed?filter=${filter}${before === undefined ? "" : `&before=${before}`}`),
+  today: () => call<{ since: string; funnel: Funnel; minScore: number }>("/api/today"),
+  watching: () => call<{ items: TokenSummary[] }>("/api/watching"),
+  rules: () => call<Rules>("/api/rules"),
   status: () => call<Status>("/api/status"),
   search: (q: string) => call<{ results: SearchResult[] }>(`/api/search?q=${encodeURIComponent(q)}`),
   token: (address: string) => call<TokenDetail>(`/api/token/${address}`),

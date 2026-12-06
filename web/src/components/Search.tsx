@@ -1,16 +1,31 @@
-import { useEffect, useId, useState } from "react";
+import { Search as SearchIcon } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { api, type SearchResult } from "../api.ts";
 import { dateTime } from "../format.ts";
+import { TokenAvatar } from "./TokenAvatar.tsx";
 
 const STATUS: Record<string, string> = { watching: "vigilando", rejected: "rechazado", dead: "muerto", expired: "caducado" };
 
-/** Search by ticker, name or address. Pasting a full address jumps straight to its page. */
+/** Search by ticker, name or address. Pasting a full address jumps straight to its page. "/" focuses it. */
 export function Search() {
   const [q, setQ] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [, navigate] = useLocation();
   const listId = useId();
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      const target = e.target as HTMLElement | null;
+      const typing = target !== null && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+      if (e.key !== "/" || typing || e.metaKey || e.ctrlKey || e.altKey) return;
+      e.preventDefault();
+      input.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   useEffect(() => {
     const term = q.trim();
@@ -36,12 +51,10 @@ export function Search() {
   return (
     <div className="relative min-w-[260px]">
       <label className="flex items-center gap-2 rounded-(--radius) bg-surface px-3 py-2">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true" className="text-mute">
-          <circle cx="11" cy="11" r="7" />
-          <path d="M20 20l-4-4" />
-        </svg>
+        <SearchIcon size={16} aria-hidden="true" className="shrink-0 text-mute" />
         <span className="sr-only">Buscar</span>
         <input
+          ref={input}
           type="search"
           value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -54,14 +67,22 @@ export function Search() {
           aria-controls={listId}
           className="w-full bg-transparent outline-none placeholder:text-mute"
         />
+        {q === "" && (
+          <kbd aria-hidden="true" className="num rounded bg-bg px-1.5 text-xs text-mute">
+            /
+          </kbd>
+        )}
       </label>
       {results.length > 0 && (
         <ul id={listId} className="absolute right-0 z-10 mt-2 flex w-[360px] flex-col rounded-(--radius) bg-bg py-2 shadow-lg ring-1 ring-grid">
           {results.map((r) => (
             <li key={r.address}>
-              <Link href={`/t/${r.address}`} onClick={() => go(r.address)} className="flex justify-between gap-4 px-3 py-2 no-underline hover:bg-surface">
-                <span>
-                  <span className="font-semibold">${r.symbol ?? "?"}</span> <span className="text-mute">{r.name}</span>
+              <Link href={`/t/${r.address}`} onClick={() => go(r.address)} className="flex items-center justify-between gap-4 px-3 py-2 no-underline hover:bg-surface">
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <TokenAvatar address={r.address} symbol={r.symbol} image={r.image} size={24} />
+                  <span className="truncate">
+                    <span className="font-semibold">${r.symbol ?? "?"}</span> <span className="text-mute">{r.name}</span>
+                  </span>
                 </span>
                 <span className="num text-sm text-mute">
                   {STATUS[r.status] ?? r.status} · {dateTime(r.migrated_at)}

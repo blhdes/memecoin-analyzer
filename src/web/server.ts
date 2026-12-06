@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { Hono } from "hono";
@@ -12,6 +13,7 @@ import { openDb } from "../db.ts";
 import { installLogRedaction } from "../redact.ts";
 import { createAuth } from "./auth.ts";
 import { fetchCandles, TIMEFRAMES, type Timeframe } from "./candles.ts";
+import { createImages } from "./images.ts";
 import { FEED_FILTERS, openQueries, type FeedFilter } from "./queries.ts";
 
 // Phase 8: the personal web panel. A separate service from the bot: if the panel breaks, the bot
@@ -77,6 +79,9 @@ function main(): void {
   const db = openDb(config.database.path); // writes: saved tokens + their events
   const q = openQueries(config.database.path); // reads
   const auth = createAuth(env.WEB_PASSWORD_HASH);
+  const images = createImages(join(dirname(config.database.path), "images"), db, (address) => q.imageSource(address));
+  // The thresholds the ticker page compares each value against (read-only here).
+  const rules = { security: config.security, entry: config.entry, score: config.score, minScore: config.proposals.min_score };
 
   const app = new Hono();
 
@@ -87,7 +92,7 @@ function main(): void {
         defaultSrc: ["'self'"],
         scriptSrc: ["'self'"],
         styleSrc: ["'self'", "'unsafe-inline'"],
-        imgSrc: ["'self'", "data:", "https:"],
+        imgSrc: ["'self'", "data:"], // token images go through our own proxy, never straight from their hosts
         fontSrc: ["'self'"],
         connectSrc: ["'self'"],
         frameSrc: ["https://dexscreener.com"],
@@ -138,7 +143,8 @@ function main(): void {
   app.get("/api/feed", (c) => {
     const filter = FilterParam.parse(c.req.query("filter"));
     const before = z.coerce.number().int().positive().optional().catch(undefined).parse(c.req.query("before"));
-    return c.json({ items: q.feed({ filter, before, limit: 50 }) });
+    const items = q.feed({ filter, before, limit: 50 });
+    return c.json({ items, tokens: q.summaries(items) });
   });
 
   // Live feed: pushes new events as they are logged (Server-Sent Events, no page reload).
@@ -156,14 +162,20 @@ function main(): void {
         const newest = items[0];
         if (newest !== undefined) {
           last = newest.id;
-          await stream.writeSSE({ event: "items", data: JSON.stringify(items) });
+          await stream.writeSSE({ event: "items", data: JSON.stringify({ items, tokens: q.summaries(items) }) });
         }
         await stream.sleep(2000);
       }
     });
   });
 
-  app.get("/api/today", (c) => c.json({ since: madridMidnight().toISOString(), funnel: db.funnel(madridMidnight()) }));
+  app.get("/api/today", (c) =>
+    c.json({ since: madridMidnight().toISOString(), funnel: db.funnel(madridMidnight()), minScore: config.proposals.min_score }),
+  );
+
+  app.get("/api/watching", (c) => c.json({ items: q.watching() }));
+
+  app.get("/api/rules", (c) => c.json(rules));
 
   app.get("/api/status", async (c) => c.json({ ...q.status(), bot: await botServiceState() }));
 
@@ -178,7 +190,21 @@ function main(): void {
     if (!address.success) return c.json({ error: "address" }, 400);
     const detail = q.token(address.data);
     if (detail === undefined) return c.json({ error: "unknown" }, 404);
-    return c.json(detail);
+    return c.json({ ...detail, rules });
+  });
+
+  // The token's image, downloaded and shrunk by the server (see images.ts).
+  app.get("/api/token/:address/image", async (c) => {
+    const address = Address.safeParse(c.req.param("address"));
+    if (!address.success) return c.json({ error: "address" }, 400);
+    const image = await images.get(address.data);
+    if (image === null) {
+      c.header("Cache-Control", "private, max-age=600");
+      return c.json({ error: "no image" }, 404);
+    }
+    c.header("Content-Type", "image/webp");
+    c.header("Cache-Control", "private, max-age=604800");
+    return c.body(new Uint8Array(image));
   });
 
   app.get("/api/token/:address/candles", async (c) => {
@@ -226,6 +252,7 @@ function main(): void {
   // The built React app (npm run build:web). Unknown paths get index.html: the app routes itself.
   app.use("/assets/*", serveStatic({ root: DIST }));
   app.use("/favicon.svg", serveStatic({ root: DIST }));
+  app.use("/logos/*", serveStatic({ root: DIST })); // official logos of the linked sites
   app.get("*", (c) => {
     const index = `${DIST}/index.html`;
     if (!existsSync(index)) return c.text("Frontend not built yet: run `npm run build:web` on the tower.", 503);

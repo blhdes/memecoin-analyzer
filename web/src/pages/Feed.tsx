@@ -1,9 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link } from "wouter";
-import { api, type FeedFilter, type FeedItem, type Funnel } from "../api.ts";
-import { describe, toneClass } from "../events.ts";
-import { dateTime, int } from "../format.ts";
-import { tag } from "../theme.ts";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, type FeedFilter, type FeedItem, type FeedPage, type Funnel, type Rules, type TokenSummary } from "../api.ts";
+import { groupFeed, SystemCard, TokenCard } from "../components/FeedCards.tsx";
+import { FunnelBars } from "../components/FunnelBars.tsx";
+import { Watching } from "../components/Watching.tsx";
 
 const FILTERS: { id: FeedFilter; label: string }[] = [
   { id: "all", label: "Todo" },
@@ -12,54 +11,36 @@ const FILTERS: { id: FeedFilter; label: string }[] = [
   { id: "buys", label: "Compras" },
   { id: "sources", label: "Fuentes" },
 ];
+const PAGE = 50;
 
-function Item({ item }: { item: FeedItem }) {
-  const d = describe(item);
-  return (
-    <article className="flex gap-3.5 rounded-(--radius) py-(--pad)">
-      <time dateTime={item.at} className="num shrink-0 pt-0.5 text-sm text-mute">
-        {dateTime(item.at)}
-      </time>
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-          <span className={`label font-medium ${toneClass[d.tone]}`}>{tag(d.label)}</span>
-          {item.address !== null && (
-            <Link href={`/t/${item.address}`} className="font-semibold text-accent no-underline">
-              ${item.symbol ?? `${item.address.slice(0, 6)}…`}
-            </Link>
-          )}
-        </div>
-        {d.text !== "" && <p className="m-0 break-words">{d.text}</p>}
-        {d.meta !== null && <p className="num m-0 text-sm break-words text-mute">{d.meta}</p>}
-      </div>
-    </article>
-  );
-}
-
-function Today() {
-  const [f, setF] = useState<Funnel | null>(null);
+/** Today's funnel and the watched tokens, refreshed every minute. */
+function useMinuteData() {
+  const [today, setToday] = useState<{ funnel: Funnel; minScore: number } | null>(null);
+  const [watching, setWatching] = useState<TokenSummary[] | null>(null);
   useEffect(() => {
     const load = (): void => {
-      api.today().then((r) => setF(r.funnel), (err: unknown) => console.error("[panel] today failed:", err));
+      api.today().then(setToday, (err: unknown) => console.error("[panel] today failed:", err));
+      api.watching().then((r) => setWatching(r.items), (err: unknown) => console.error("[panel] watching failed:", err));
     };
     load();
     const timer = setInterval(load, 60_000);
     return () => clearInterval(timer);
   }, []);
-  if (f === null) return null;
-  return (
-    <p className="num m-0 text-sm text-mute">
-      Hoy: {int(f.migrations)} migraciones · {int(f.drained)} vaciadas · {int(f.candidates)} candidatos · {int(f.rejected)} rechazados ·{" "}
-      {int(f.proposals)} {f.proposals === 1 ? "propuesta" : "propuestas"}
-    </p>
-  );
+  return { today, watching };
 }
 
 export function Feed() {
   const [filter, setFilter] = useState<FeedFilter>("all");
   const [items, setItems] = useState<FeedItem[]>([]);
+  const [tokens, setTokens] = useState<Record<string, TokenSummary>>({});
+  const [rules, setRules] = useState<Rules | null>(null);
   const [live, setLive] = useState(false);
   const [more, setMore] = useState(true);
+  const { today, watching } = useMinuteData();
+
+  useEffect(() => {
+    api.rules().then(setRules, (err: unknown) => console.error("[panel] rules failed:", err));
+  }, []);
 
   useEffect(() => {
     setItems([]);
@@ -67,7 +48,8 @@ export function Feed() {
     api.feed(filter).then(
       (r) => {
         setItems(r.items);
-        setMore(r.items.length === 50);
+        setTokens((old) => ({ ...old, ...r.tokens }));
+        setMore(r.items.length === PAGE);
       },
       (err: unknown) => console.error("[panel] feed failed:", err),
     );
@@ -75,59 +57,70 @@ export function Feed() {
     const source = new EventSource(`/api/feed/live?filter=${filter}`);
     source.addEventListener("ready", () => setLive(true));
     source.addEventListener("items", (e) => {
-      const fresh = JSON.parse(e.data as string) as FeedItem[];
-      setItems((old) => [...fresh.filter((n) => !old.some((o) => o.id === n.id)), ...old]);
+      const fresh = JSON.parse(e.data as string) as FeedPage;
+      setItems((old) => [...fresh.items.filter((n) => !old.some((o) => o.id === n.id)), ...old]);
+      setTokens((old) => ({ ...old, ...fresh.tokens }));
     });
     source.onerror = () => setLive(false);
     return () => source.close();
   }, [filter]);
 
   const loadMore = useCallback(() => {
-    const last = items[items.length - 1];
+    const last = items.at(-1);
     if (last === undefined) return;
     api.feed(filter, last.id).then(
       (r) => {
         setItems((old) => [...old, ...r.items]);
-        setMore(r.items.length === 50);
+        setTokens((old) => ({ ...old, ...r.tokens }));
+        setMore(r.items.length === PAGE);
       },
       (err: unknown) => console.error("[panel] older feed failed:", err),
     );
   }, [filter, items]);
 
+  const groups = useMemo(() => groupFeed(items), [items]);
+  // The watching list is refreshed every minute: its prices are fresher than the feed's.
+  const summaries = useMemo(() => ({ ...tokens, ...Object.fromEntries((watching ?? []).map((s) => [s.address, s])) }), [tokens, watching]);
+
   return (
-    <section className="mx-auto flex max-w-[720px] flex-col gap-(--gap)">
-      <div className="flex flex-col gap-1.5">
-        <h1 className="m-0 text-2xl font-semibold">Feed</h1>
-        <Today />
-      </div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div role="tablist" aria-label="Filtrar el feed" className="flex flex-wrap gap-4 text-sm">
-          {FILTERS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              role="tab"
-              aria-selected={filter === f.id}
-              onClick={() => setFilter(f.id)}
-              className={`min-h-11 cursor-pointer ${filter === f.id ? "underline underline-offset-4" : "text-mute"}`}
-            >
-              {f.label}
+    <div className="flex flex-col gap-(--sec)">
+      <h1 className="sr-only">Feed</h1>
+      {today !== null && <FunnelBars funnel={today.funnel} minScore={today.minScore} />}
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <section aria-label="Feed" className="flex min-w-0 flex-col gap-(--gap)">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div role="tablist" aria-label="Filtrar el feed" className="flex flex-wrap gap-4 text-sm">
+              {FILTERS.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={filter === f.id}
+                  onClick={() => setFilter(f.id)}
+                  className={`min-h-11 cursor-pointer ${filter === f.id ? "underline underline-offset-4" : "text-mute"}`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+            <span className={`text-sm ${live ? "text-up" : "text-mute"}`}>{live ? "En directo" : "Reconectando…"}</span>
+          </div>
+          {items.length === 0 && <p className="text-mute">Nada todavía. Lo nuevo aparecerá aquí solo.</p>}
+          {groups.map((g) =>
+            g.kind === "token" ? (
+              <TokenCard key={`t-${g.address}`} group={g} summary={summaries[g.address]} limits={rules?.security ?? null} />
+            ) : (
+              <SystemCard key={`s-${g.items[0]?.id ?? 0}`} items={g.items} minScore={today?.minScore ?? null} />
+            ),
+          )}
+          {more && items.length > 0 && (
+            <button type="button" onClick={loadMore} className="min-h-11 cursor-pointer self-start text-mute underline underline-offset-4">
+              Cargar anteriores
             </button>
-          ))}
-        </div>
-        <span className="text-sm text-mute">{live ? "En directo" : "Reconectando…"}</span>
+          )}
+        </section>
+        <Watching items={watching} rules={rules?.entry ?? null} className="order-first lg:order-none" />
       </div>
-      {items.length === 0 && <p className="text-mute">Nada todavía. Lo nuevo aparecerá aquí solo.</p>}
-      <div className="flex flex-col">
-        {items.map((item) => (
-          <Item key={item.id} item={item} />
-        ))}
-      </div>
-      {more && items.length > 0 && (
-        <button type="button" onClick={loadMore} className="min-h-11 cursor-pointer self-start text-mute underline underline-offset-4">
-          Cargar anteriores
-        </button>
-      )}
-    </section>
+    </div>
   );
 }
