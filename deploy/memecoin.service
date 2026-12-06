@@ -1,0 +1,29 @@
+# Memecoin Analyzer as a systemd *user* service (no root needed to manage it).
+# Install once (on the tower):
+#   sudo loginctl enable-linger ale          # user services start at boot, without logging in
+#   systemctl --user link ~/memecoin-analyzer/deploy/memecoin.service
+#   systemctl --user enable --now memecoin
+# Everyday use:
+#   systemctl --user restart memecoin        # apply code or config changes
+#   systemctl --user status memecoin
+#   journalctl --user -u memecoin -f         # live logs (rotated by the system)
+
+[Unit]
+Description=Memecoin Analyzer (paper trading only, never real money)
+# Never give up restarting (the default stops after 5 quick failures).
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/memecoin-analyzer
+# fnm's "default" alias: survives Node upgrades done with fnm.
+ExecStart=%h/.local/share/fnm/aliases/default/bin/node src/index.ts
+Environment=NODE_ENV=production
+# If it crashes (or the network isn't up yet at boot), start again after 10 s.
+Restart=always
+RestartSec=10
+# SIGTERM → the bot says goodbye on Telegram and closes the database cleanly.
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

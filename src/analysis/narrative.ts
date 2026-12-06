@@ -3,6 +3,7 @@ import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import type { SiteExcerpt, TokenMetadata } from "../sources/metadata.ts";
 import { fetchMetadata, fetchSiteExcerpt } from "../sources/metadata.ts";
+import { health } from "../health.ts";
 import { fetchRugReport } from "../sources/rugcheck.ts";
 
 // Phase 4: narrative. The local LLM DESCRIBES the token with fixed fields (improvement 5);
@@ -120,6 +121,7 @@ export async function analyzePending(config: Config, db: Db): Promise<void> {
     try {
       const started = Date.now();
       const narrative = await describe({ name: token.name, symbol: token.symbol, metadata, site }, config);
+      health.ok("ollama");
       db.saveNarrative(token.analysis_id, narrative);
       db.logEvent("described", token.address, {
         symbol: token.symbol,
@@ -130,6 +132,7 @@ export async function analyzePending(config: Config, db: Db): Promise<void> {
       console.log(`[narrative] ${label}: ${narrative.theme} / ${narrative.theme_detail} (${Date.now() - started} ms)`);
     } catch (err) {
       console.error(`[narrative] ${label}: LLM failed, will retry next round:`, err);
+      health.fail("ollama", err);
     }
   }
 }

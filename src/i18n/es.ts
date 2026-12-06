@@ -154,6 +154,15 @@ export const es = {
   buysEmpty: "Aún no hay compras simuladas.",
   buyLine: (name: string, rank: string, entry: string, now: string, peak: string, ago: string) =>
     `🛒 ${name}${rank} · entrada ${entry} · ahora ${now} · máx ${peak} · ${ago}`,
+  sourceNames: {
+    pumpportal: "PumpPortal (migraciones en directo)",
+    market: "DexScreener (datos de mercado)",
+    rugcheck: "RugCheck (seguridad y holders)",
+    ollama: "IA local (Ollama)",
+  } as Record<string, string>,
+  alertDown: (name: string, detail: string) => `🔴 <b>Fuente caída</b>: ${name}\n${detail}`,
+  alertUp: (name: string, minutes: number) => `🟢 <b>Fuente recuperada</b>: ${name} (caída ${minutes} min)`,
+  restartedAfterCrash: "⚠️ El bot se ha reiniciado tras un cierre inesperado (fallo o corte de luz). Ya está en marcha otra vez.",
   simBuyTitle: "Compra simulada",
   simBuyFill: (size: number, price: string, market: string, fee: number, impact: number) =>
     `${size} $ a ${price} (mercado ${market} + comisión ${fee} % + impacto ${impact} %)`,

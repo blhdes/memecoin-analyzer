@@ -75,6 +75,10 @@ const ConfigSchema = z.object({
     impersonation: z.number(),
     claims_utility: z.number(),
   }),
+  alerts: z.object({
+    after_failures: z.number().int().min(1).max(20),
+    pumpportal_down_minutes: z.number().int().min(1).max(120),
+  }),
   database: z.object({
     path: z.string().min(1),
   }),

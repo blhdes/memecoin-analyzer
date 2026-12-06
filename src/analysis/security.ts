@@ -2,6 +2,7 @@ import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { fetchDexPaid } from "../sources/dexscreener.ts";
 import type { Holder, RugReport } from "../sources/rugcheck.ts";
+import { health } from "../health.ts";
 import { fetchRugReport } from "../sources/rugcheck.ts";
 
 // Phase 3: security. Runs once per candidate. Two levels:
@@ -122,6 +123,7 @@ export async function screenPending(config: Config, db: Db): Promise<void> {
     if (i > 0) await new Promise((r) => setTimeout(r, GAP_MS));
     try {
       const [report, paid] = await Promise.all([fetchRugReport(token.address), fetchDexPaid(token.address)]);
+      health.ok("rugcheck");
       const now = new Date();
       const result = evaluate(report, paid.paid, paid.paidAt, config);
       db.saveSecurity(token.address, currentBlockId(now, config.proposals.interval_minutes), now, result);
@@ -146,6 +148,7 @@ export async function screenPending(config: Config, db: Db): Promise<void> {
       console.log(`[security] ${token.symbol ?? token.address} rejected: ${result.reasons.join(", ")}`);
     } catch (err) {
       console.error(`[security] check failed for ${token.address}, will retry next round:`, err);
+      health.fail("rugcheck", err);
     }
   }
 

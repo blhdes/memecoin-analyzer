@@ -3,6 +3,7 @@ import { topHolders } from "../analysis/security.ts";
 import type { Config } from "../config.ts";
 import type { Db, WaitingEntry } from "../db.ts";
 import type { Texts } from "../i18n/es.ts";
+import { health } from "../health.ts";
 import { fetchRugReport } from "../sources/rugcheck.ts";
 import { formatSimBuy } from "../telegram/messages.ts";
 
@@ -137,8 +138,10 @@ export async function processEntries(
     let holders: HolderCheck;
     try {
       holders = await refreshHolders(watch, now, rules, db);
+      health.ok("rugcheck");
     } catch (err) {
       console.error(`[entry] ${label}: holder check failed, will retry next round:`, err);
+      health.fail("rugcheck", err);
       db.saveEntryCheck(watch.id, check);
       continue;
     }

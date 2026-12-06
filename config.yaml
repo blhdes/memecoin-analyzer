@@ -74,5 +74,9 @@ score:
   impersonation: -25          # LLM: pretends to be an official token of someone real
   claims_utility: -5          # LLM: promises a product (anonymous devs rarely deliver)
 
+alerts:                       # immediate Telegram alerts: one when a source goes down, one when it's back
+  after_failures: 3           # DexScreener, RugCheck, Ollama: alert after this many failures in a row
+  pumpportal_down_minutes: 10 # PumpPortal: alert if disconnected this long
+
 database:
   path: data/analyzer.db

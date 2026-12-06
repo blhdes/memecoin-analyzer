@@ -2,6 +2,7 @@ import type { Config } from "./config.ts";
 import type { Db, LastSnapshot } from "./db.ts";
 import type { Market } from "./sources/dexscreener.ts";
 import { fetchDexPaid, fetchMarkets } from "./sources/dexscreener.ts";
+import { health } from "./health.ts";
 import { connectMigrations } from "./sources/migrations.ts";
 
 // Phase 2: detection. Every migration is stored once; then, every few minutes, all watched
@@ -56,7 +57,10 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
         console.log(`[detection] migration ${m.mint} (pool ${m.pool ?? "unknown"})`);
       }
     },
-    (up) => db.logEvent(up ? "source_up" : "source_down", undefined, { source: "pumpportal" }),
+    (up) => {
+      db.logEvent(up ? "source_up" : "source_down", undefined, { source: "pumpportal" });
+      health.connection(up);
+    },
   );
 
   async function check(): Promise<void> {
@@ -78,6 +82,7 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
       }
 
       const markets = await fetchMarkets([...due, ...tracked].map((t) => t.address));
+      health.ok("market");
       for (const token of tracked) {
         const market = markets.get(token.address);
         if (market === undefined || market.priceUsd === undefined) continue;
@@ -131,6 +136,7 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
     } catch (err) {
       console.error("[detection] market check failed, will retry next round:", err);
       db.logEvent("source_error", undefined, { step: "market_check", error: String(err) });
+      health.fail("market", err);
     } finally {
       checking = false;
     }
