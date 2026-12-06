@@ -15,6 +15,8 @@ const ReportSchema = z.object({
   mint: z.string(),
   mintAuthority: z.string().nullable(),
   freezeAuthority: z.string().nullable(),
+  // RugCheck reports the authorities in two places; the top level can be null while `token` has them.
+  token: z.object({ mintAuthority: z.string().nullable(), freezeAuthority: z.string().nullable() }).nullish(),
   rugged: z.boolean(),
   score_normalised: z.number(),
   creator: z.string().nullable().optional(),

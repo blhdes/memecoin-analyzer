@@ -65,8 +65,8 @@ export function evaluate(report: RugReport, dexPaid: boolean, dexPaidAt: string 
 
   const reasons: RejectReason[] = [];
   if (report.rugged) reasons.push("rugged");
-  if (report.mintAuthority !== null) reasons.push("mint_authority");
-  if (report.freezeAuthority !== null) reasons.push("freeze_authority");
+  if ((report.mintAuthority ?? report.token?.mintAuthority ?? null) !== null) reasons.push("mint_authority");
+  if ((report.freezeAuthority ?? report.token?.freezeAuthority ?? null) !== null) reasons.push("freeze_authority");
   if (lp !== undefined && lp < s.min_lp_locked_pct) reasons.push("lp_unlocked");
   if (risks.some((r) => r.name.toLowerCase().includes("history of rugged"))) reasons.push("creator_rug_history");
   if (topHolderPct > s.max_top_holder_pct) reasons.push("top_holder");

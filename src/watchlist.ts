@@ -50,7 +50,7 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
 
   const feed = connectMigrations((m) => {
     if (db.insertMigration(m.mint, m.signature, m.at)) {
-      console.log(`[detection] migration ${m.mint}`);
+      console.log(`[detection] migration ${m.mint} (pool ${m.pool ?? "unknown"})`);
     }
   });
 

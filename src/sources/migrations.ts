@@ -10,9 +10,10 @@ const MigrationSchema = z.object({
   txType: z.literal("migrate"),
   mint: z.string().min(32),
   signature: z.string().min(32),
+  pool: z.string().optional(), // where it migrated to, e.g. "pump-amm"
 });
 
-export type Migration = { mint: string; signature: string; at: Date };
+export type Migration = { mint: string; signature: string; pool: string | undefined; at: Date };
 
 export function connectMigrations(onMigration: (m: Migration) => void) {
   let ws: WebSocket | undefined;
@@ -50,7 +51,8 @@ export function connectMigrations(onMigration: (m: Migration) => void) {
       // The first message is a subscription ack, not a migration: ignore anything else too.
       const parsed = MigrationSchema.safeParse(data);
       if (!parsed.success) return;
-      onMigration({ mint: parsed.data.mint, signature: parsed.data.signature, at: new Date() });
+      const { mint, signature, pool } = parsed.data;
+      onMigration({ mint, signature, pool, at: new Date() });
     });
 
     ws.addEventListener("error", () => {
