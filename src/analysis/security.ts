@@ -113,6 +113,9 @@ export async function screenPending(config: Config, db: Db): Promise<void> {
       const now = new Date();
       const result = evaluate(report, paid.paid, paid.paidAt, config);
       db.saveSecurity(token.address, currentBlockId(now, config.proposals.interval_minutes), now, result);
+      const uri = report.tokenMeta?.uri;
+      if (uri !== null && uri !== undefined) db.setMetadataUri(token.address, uri);
+      if (paid.paid) db.setDexPaid(token.address, paid.paidAt, now);
       if (result.passed) {
         passed++;
         console.log(`[security] ${token.symbol ?? token.address} passed`);

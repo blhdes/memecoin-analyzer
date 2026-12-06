@@ -1,7 +1,10 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { Narrative } from "./analysis/narrative.ts";
+import type { ScoreResult } from "./analysis/score.ts";
 import type { SecurityResult } from "./analysis/security.ts";
+import type { TokenMetadata } from "./sources/metadata.ts";
 
 // All timestamps are UTC ISO strings. Every candidate is stored, not only the chosen ones
 // (improvement 7): it is the raw material for tuning weights and later backtesting.
@@ -73,7 +76,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["tokens", "status", "TEXT NOT NULL DEFAULT 'watching'"], // watching | dead | expired | rejected
   ["tokens", "status_reason", "TEXT"],
   ["tokens", "last_checked_at", "TEXT"],
-  ["tokens", "candidate_reason", "TEXT"], // new | traction (latest time it became a candidate)
+  ["tokens", "candidate_reason", "TEXT"], // new | traction | dex_paid (latest time it became a candidate)
   ["tokens", "candidate_at", "TEXT"],
   ["price_snapshots", "market_cap_usd", "REAL"],
   ["price_snapshots", "volume_m5_usd", "REAL"],
@@ -82,6 +85,15 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["price_snapshots", "sells_m5", "INTEGER"],
   ["price_snapshots", "buys_h1", "INTEGER"],
   ["price_snapshots", "sells_h1", "INTEGER"],
+  // Phase 4: narrative + score
+  ["tokens", "metadata_uri", "TEXT"],
+  ["tokens", "description", "TEXT"],
+  ["tokens", "website", "TEXT"],
+  ["tokens", "twitter", "TEXT"],
+  ["tokens", "telegram", "TEXT"],
+  ["tokens", "dex_paid_at", "TEXT"], // when the creator paid (DexScreener's payment time)
+  ["tokens", "dex_paid_seen_at", "TEXT"], // when the bot noticed it
+  ["analyses", "score_json", "TEXT"],
 ];
 
 function addMissingColumns(db: DatabaseSync): void {
@@ -120,10 +132,40 @@ export type RecentToken = {
   status_reason: string | null;
   candidate_reason: string | null;
   security: "passed" | "rejected" | null;
+  score: number | null;
+  dex_paid_at: string | null;
   liquidity_usd: number | null;
   volume_h1_usd: number | null;
   market_cap_usd: number | null;
 };
+
+export type CandidateReason = "new" | "traction" | "dex_paid";
+
+export type PendingNarrative = {
+  analysis_id: number;
+  address: string;
+  symbol: string | null;
+  name: string | null;
+  metadata_uri: string | null;
+};
+
+export type ScoringRow = {
+  analysis_id: number;
+  address: string;
+  symbol: string | null;
+  name: string | null;
+  first_seen_at: string;
+  dex_paid_at: string | null;
+  security_json: string;
+  narrative_json: string;
+  liquidity_usd: number | null;
+  volume_h1_usd: number | null;
+  buys_h1: number | null;
+  sells_h1: number | null;
+};
+
+// The latest security analysis of each token (one per token today; Phase 5 may add more).
+const LATEST_SECURITY = `a.id = (SELECT MAX(id) FROM analyses WHERE token_address = t.address AND security_json IS NOT NULL)`;
 
 export type Db = ReturnType<typeof openDb>;
 
@@ -172,14 +214,50 @@ export function openDb(path: string) {
   );
   const recent = db.prepare(
     `SELECT t.address, t.symbol, t.dex_url, t.first_seen_at, t.status, t.status_reason, t.candidate_reason,
-            (SELECT a.decision FROM analyses a WHERE a.token_address = t.address AND a.security_json IS NOT NULL
-             ORDER BY a.analyzed_at DESC LIMIT 1) AS security,
+            a.decision AS security, a.score, t.dex_paid_at,
             s.liquidity_usd, s.volume_h1_usd, s.market_cap_usd
      FROM tokens t
+     LEFT JOIN analyses a ON ${LATEST_SECURITY}
      LEFT JOIN price_snapshots s ON s.token_address = t.address
        AND s.taken_at = (SELECT MAX(taken_at) FROM price_snapshots WHERE token_address = t.address)
      WHERE t.status = 'watching' OR ? = 0
      ORDER BY t.first_seen_at DESC LIMIT ?`,
+  );
+
+  const setMetadataUri = db.prepare("UPDATE tokens SET metadata_uri = ? WHERE address = ?");
+  const saveMetadata = db.prepare(
+    "UPDATE tokens SET metadata_uri = ?, description = ?, website = ?, twitter = ?, telegram = ? WHERE address = ?",
+  );
+  const setDexPaid = db.prepare(
+    "UPDATE tokens SET dex_paid_at = ?, dex_paid_seen_at = ? WHERE address = ? AND dex_paid_at IS NULL",
+  );
+  const unpaidPassed = db.prepare(
+    `SELECT t.address, t.symbol FROM tokens t JOIN analyses a ON ${LATEST_SECURITY}
+     WHERE t.status = 'watching' AND t.dex_paid_at IS NULL AND a.decision = 'passed'`,
+  );
+  const pendingNarrative = db.prepare(
+    `SELECT a.id AS analysis_id, t.address, t.symbol, t.name, t.metadata_uri FROM tokens t JOIN analyses a ON ${LATEST_SECURITY}
+     WHERE t.status = 'watching' AND a.decision = 'passed' AND a.narrative_json IS NULL
+     ORDER BY a.analyzed_at`,
+  );
+  const saveNarrative = db.prepare(
+    "UPDATE analyses SET narrative_json = ?, stage_reached = 'narrative' WHERE id = ?",
+  );
+  const scoringRows = db.prepare(
+    `SELECT a.id AS analysis_id, t.address, t.symbol, t.name, t.first_seen_at, t.dex_paid_at,
+            a.security_json, a.narrative_json, s.liquidity_usd, s.volume_h1_usd, s.buys_h1, s.sells_h1
+     FROM tokens t
+     JOIN analyses a ON ${LATEST_SECURITY}
+     LEFT JOIN price_snapshots s ON s.token_address = t.address
+       AND s.taken_at = (SELECT MAX(taken_at) FROM price_snapshots WHERE token_address = t.address)
+     WHERE t.status = 'watching' AND a.narrative_json IS NOT NULL`,
+  );
+  const saveScore = db.prepare("UPDATE analyses SET score = ?, score_json = ? WHERE id = ?");
+  // Improvement 6 (copy detector): same ticker or name seen earlier in the last 7 days.
+  const copyOf = db.prepare(
+    `SELECT COUNT(*) AS n FROM tokens
+     WHERE address != ? AND first_seen_at < ? AND first_seen_at >= ?
+       AND (lower(symbol) = lower(?) OR lower(name) = lower(?))`,
   );
 
   const getState = db.prepare("SELECT value FROM bot_state WHERE key = ?");
@@ -241,7 +319,7 @@ export function openDb(path: string) {
     setStatus(address: string, status: TokenStatus, reason: string): void {
       setStatus.run(status, reason, address);
     },
-    markCandidate(address: string, reason: "new" | "traction", at: Date): void {
+    markCandidate(address: string, reason: CandidateReason, at: Date): void {
       markCandidate.run(reason, at.toISOString(), address);
     },
     /** Candidates still waiting for their (single) security check. */
@@ -257,6 +335,39 @@ export function openDb(path: string) {
         result.passed ? "passed" : "rejected",
         result.reasons.length > 0 ? result.reasons.join(",") : null,
       );
+    },
+    setMetadataUri(address: string, uri: string): void {
+      setMetadataUri.run(uri, address);
+    },
+    saveMetadata(address: string, uri: string, m: TokenMetadata): void {
+      saveMetadata.run(uri, m.description ?? null, m.website ?? null, m.twitter ?? null, m.telegram ?? null, address);
+    },
+    /** Returns true only the first time (the token wasn't marked as paid yet). */
+    setDexPaid(address: string, paidAt: string | undefined, seenAt: Date): boolean {
+      const seen = seenAt.toISOString();
+      return Number(setDexPaid.run(paidAt ?? seen, seen, address).changes) > 0;
+    },
+    /** Watched tokens that passed security and haven't paid DexScreener yet. */
+    unpaidPassed(): { address: string; symbol: string | null }[] {
+      return unpaidPassed.all() as { address: string; symbol: string | null }[];
+    },
+    pendingNarrative(): PendingNarrative[] {
+      return pendingNarrative.all() as PendingNarrative[];
+    },
+    saveNarrative(analysisId: number, narrative: Narrative): void {
+      saveNarrative.run(JSON.stringify(narrative), analysisId);
+    },
+    scoringRows(): ScoringRow[] {
+      return scoringRows.all() as ScoringRow[];
+    },
+    saveScore(analysisId: number, result: ScoreResult): void {
+      saveScore.run(result.score, JSON.stringify(result.parts), analysisId);
+    },
+    isCopy(address: string, symbol: string | null, name: string | null, firstSeenAt: string): boolean {
+      if (symbol === null && name === null) return false;
+      const weekBefore = new Date(Date.parse(firstSeenAt) - 7 * 24 * 3600_000).toISOString();
+      const row = copyOf.get(address, firstSeenAt, weekBefore, symbol ?? "", name ?? "") as { n: number };
+      return row.n > 0;
     },
     recentTokens(limit: number, onlyWatching: boolean): RecentToken[] {
       return recent.all(onlyWatching ? 1 : 0, limit) as RecentToken[];

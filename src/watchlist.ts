@@ -1,7 +1,7 @@
 import type { Config } from "./config.ts";
 import type { Db, LastSnapshot } from "./db.ts";
 import type { Market } from "./sources/dexscreener.ts";
-import { fetchMarkets } from "./sources/dexscreener.ts";
+import { fetchDexPaid, fetchMarkets } from "./sources/dexscreener.ts";
 import { connectMigrations } from "./sources/migrations.ts";
 
 // Phase 2: detection. Every migration is stored once; then, every few minutes, all watched
@@ -11,6 +11,29 @@ import { connectMigrations } from "./sources/migrations.ts";
 const NO_PAIR_GIVE_UP_MS = 30 * 60_000; // DexScreener still doesn't list it after 30 min
 
 export type Candidate = { address: string; symbol: string; reason: "new" | "traction"; market: Market };
+
+const DEX_PAID_GAP_MS = 1000; // the orders endpoint allows ~60 requests/min
+
+/**
+ * Creators often pay DexScreener minutes after the migration, sometimes hours: checking once at
+ * security time isn't enough. Every round, tokens that passed security and haven't paid are
+ * asked again; paying makes the token a candidate again (it's a signal by itself).
+ */
+export async function recheckDexPaid(db: Db): Promise<void> {
+  for (const [i, token] of db.unpaidPassed().entries()) {
+    if (i > 0) await new Promise((r) => setTimeout(r, DEX_PAID_GAP_MS));
+    try {
+      const paid = await fetchDexPaid(token.address);
+      if (!paid.paid) continue;
+      const now = new Date();
+      if (!db.setDexPaid(token.address, paid.paidAt, now)) continue;
+      db.markCandidate(token.address, "dex_paid", now);
+      console.log(`[watchlist] ${token.symbol ?? token.address} paid DexScreener (${paid.paidAt ?? "time unknown"})`);
+    } catch (err) {
+      console.error(`[watchlist] DEX paid check failed for ${token.address}, will retry next round:`, err);
+    }
+  }
+}
 
 /** Traction = the last hour's volume grew by `growth` (0.5 = +50 %) and there are more buys. */
 export function hasTraction(prev: LastSnapshot, now: Market, growth: number): boolean {

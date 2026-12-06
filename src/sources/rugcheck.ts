@@ -18,6 +18,7 @@ const ReportSchema = z.object({
   rugged: z.boolean(),
   score_normalised: z.number(),
   creator: z.string().nullable().optional(),
+  tokenMeta: z.object({ uri: z.string().nullish() }).nullish(), // link to the creator's metadata JSON
   creatorBalance: z.number().optional(),
   totalHolders: z.number().optional(),
   totalMarketLiquidity: z.number().optional(),

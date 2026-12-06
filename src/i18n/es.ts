@@ -45,7 +45,9 @@ export const es = {
   recentTitle: (watching: number, last24h: number) =>
     `<b>Últimos tokens</b> · vigilando ${watching} · ${last24h} migraciones en 24 h`,
   recentEmpty: "Aún no se ha detectado ningún token.",
-  recentLegend: "🛡 pasó seguridad · ⭐ candidato · 👀 vigilando · ⏳ sin datos aún · ⛔ rechazado · 💀 vaciado · ⌛ caducado",
+  recentLegend:
+    "🛡 pasó seguridad (con su puntuación) · 💰 DEX pagado · ⭐ candidato · 👀 vigilando · ⏳ sin datos aún · ⛔ rechazado · 💀 vaciado · ⌛ caducado",
+  points: (n: number) => `<b>${n} pts</b>`,
   rejectReasons: {
     rugged: "marcado como rug",
     mint_authority: "puede crear más tokens",

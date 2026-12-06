@@ -45,7 +45,8 @@ function tokenIcon(tk: RecentToken): string {
 function formatToken(tk: RecentToken, t: Texts): string {
   const name = escapeHtml(tk.symbol ?? `${tk.address.slice(0, 6)}…`);
   const label = tk.dex_url !== null ? `<a href="${escapeHtml(tk.dex_url)}">${name}</a>` : name;
-  const parts = [`${tokenIcon(tk)} ${label}`];
+  const parts = [`${tokenIcon(tk)}${tk.dex_paid_at !== null ? "💰" : ""} ${label}`];
+  if (tk.score !== null) parts.push(t.points(tk.score));
   if (tk.status === "rejected" && tk.status_reason !== null) {
     parts.push(tk.status_reason.split(",").map((r) => t.rejectReasons[r] ?? r).join(", "));
   }

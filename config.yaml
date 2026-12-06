@@ -39,6 +39,26 @@ filters:
 llm:
   host: http://127.0.0.1:11434
   model: qwen3.5:9b
+  keep_alive_minutes: 30      # unload from the GPU after this idle time (frees ~6 GB of VRAM); 0 = unload right away
+
+# Final score 0–100 = base + the points below. Positive = bonus, negative = penalty.
+score:
+  base: 50
+  dex_paid: 15                # creator paid DexScreener
+  liquidity: 10               # proportional, full points at liquidity_full_usd
+  liquidity_full_usd: 50000
+  buy_pressure: 10            # last hour: 70 % buys = +10, 50 % = 0, 30 % = -10
+  holders: 10                 # proportional, full points at holders_full
+  holders_full: 1000
+  coherent_story: 10          # LLM: name, description and website agree (mixed = half)
+  insiders: -10               # RugCheck found connected wallets
+  creator_holds: -10          # creator still holds tokens
+  wash_trading: -20           # many tiny trades: average trade below wash_avg_trade_usd
+  wash_avg_trade_usd: 5
+  copy: -15                   # same ticker or name seen earlier this week
+  other_chain: -15            # LLM: says it lives on another chain
+  impersonation: -25          # LLM: pretends to be an official token of someone real
+  claims_utility: -5          # LLM: promises a product (anonymous devs rarely deliver)
 
 database:
   path: data/analyzer.db

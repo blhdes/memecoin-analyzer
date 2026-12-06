@@ -1,9 +1,11 @@
 import { loadConfig, loadEnv } from "./config.ts";
 import { openDb } from "./db.ts";
 import { es } from "./i18n/es.ts";
+import { analyzePending } from "./analysis/narrative.ts";
+import { rescoreWatching } from "./analysis/score.ts";
 import { screenPending } from "./analysis/security.ts";
 import { createBot } from "./telegram/bot.ts";
-import { startDetection } from "./watchlist.ts";
+import { recheckDexPaid, startDetection } from "./watchlist.ts";
 
 // Paper trading only: this program never holds keys or sends transactions.
 
@@ -27,12 +29,16 @@ async function main(): Promise<void> {
   }
 
   // Detection keeps running while paused: /pausa only stops proposals (Phase 5).
-  // Funnel, cheap to expensive: market filter (detection) → security → (Phase 4) narrative.
+  // Funnel, cheap to expensive (improvement 10): market filter (detection) → security → narrative (LLM).
+  // The score is recomputed every round because market data changes.
   const detection = startDetection(config, db, async (candidates) => {
     if (candidates.length > 0) {
       console.log(`[main] candidates: ${candidates.map((c) => `${c.symbol} (${c.reason})`).join(", ")}`);
     }
     await screenPending(config, db);
+    await recheckDexPaid(db);
+    await analyzePending(config, db);
+    rescoreWatching(config, db);
   });
 
   let stopping = false;
