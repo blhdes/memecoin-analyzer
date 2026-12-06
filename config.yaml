@@ -21,7 +21,7 @@ entry:
   min_buy_share: 0.5          # buys / all trades in the window must be above this
   max_liquidity_drop_pct: 10  # the pool may not shrink more than this inside the window
   max_holder_sell_pct: 50     # a top-10 holder selling more than this since the last check blocks the buy
-  fee_pct: 1                  # simulated fees (pool + network); price impact is added on top
+  fee_pct: 1.75               # simulated fees (Jupiter 0.5 % new tokens + pool ~1.25 %); price impact is added on top
 
 detection:
   first_check_minutes: 5      # wait after a migration before the first market check
