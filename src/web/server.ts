@@ -17,6 +17,7 @@ import { createImages } from "./images.ts";
 import { FEED_FILTERS, openQueries, type FeedFilter } from "./queries.ts";
 import { Address, registerDelivery2, registerDelivery3 } from "./routes.ts";
 import { createSettings } from "./settings.ts";
+import { registerDelivery4 } from "./trades.ts";
 
 // Phase 8: the personal web panel. A separate service from the bot: if the panel breaks, the bot
 // keeps running. Listens on 127.0.0.1 only; Tailscale (`tailscale serve`) is the only way in,
@@ -238,6 +239,8 @@ function main(): void {
   registerDelivery2(app, { getConfig: settings.get, db, q });
   // Análisis and Ajustes (config editor + "¿Y si…?").
   registerDelivery3(app, { settings, db });
+  // Manual simulator + the experimental "En paralelo" tab of Compras (neither is official).
+  registerDelivery4(app, { db, getConfig: settings.get });
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 

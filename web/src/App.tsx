@@ -38,7 +38,7 @@ export function App() {
     <Layout onLogout={() => setSession("out")}>
       <Switch>
         <Route path="/" component={Feed} />
-        <Route path="/compras" component={Buys} />
+        <Route path="/compras/:tab?">{(params) => <Buys tab={params.tab} />}</Route>
         <Route path="/propuestas" component={Blocks} />
         <Route path="/guardados" component={Saved} />
         <Route path="/analisis" component={Analysis} />

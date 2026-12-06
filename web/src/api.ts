@@ -1,4 +1,5 @@
 import type { ScoreInput } from "../../src/analysis/scoreFormula.ts";
+import type { StrategyId, StrategyParams, StrategyStats } from "../../src/sim/strategies.ts";
 
 // Calls to the panel's own server. Everything is same-origin, with the session cookie.
 
@@ -315,6 +316,62 @@ export type SettingField = {
 export type ConfigValues = Record<string, Record<string, unknown> | unknown>;
 export type SaveResult = { ok: true; changed: { path: string; from: unknown; to: unknown }[]; restarted: boolean };
 
+// Delivery 4: manual simulator (not official) and the experimental parallel ways to buy.
+export type Quote = { price: number; liquidity: number; at: string; live: boolean };
+export type TradeStatus = "pending" | "open" | "closed" | "cancelled" | "expired";
+export type Trade = {
+  id: number;
+  address: string;
+  createdAt: string;
+  kind: "market" | "limit";
+  status: TradeStatus;
+  sizeUsd: number;
+  limitPrice: number | null;
+  expiresAt: string | null;
+  boughtAt: string | null;
+  marketPrice: number | null;
+  entryPrice: number | null;
+  feePct: number;
+  impactPct: number | null;
+  units: number | null;
+  unitsLeft: number | null;
+  closedAt: string | null;
+  sells: { at: string; units: number; marketPrice: number; proceedsUsd: number }[];
+  symbol: string | null;
+  name: string | null;
+  image: boolean;
+  now: Quote | null;
+  valueUsd: number | null;
+  realizedUsd: number;
+  pnlUsd: number | null;
+  pnlPct: number | null;
+  toLimitPct: number | null;
+};
+export type TradeTotals = { open: number; pending: number; closed: number; investedUsd: number; valueUsd: number; pnlUsd: number; closedPnlUsd: number; winRatePct: number | null };
+export type TokenTrades = { trades: Trade[]; quote: Quote | null; feePct: number; defaultSizeUsd: number };
+export type BuyRequest = { mode: "now"; sizeUsd: number } | { mode: "limit"; sizeUsd: number; dropPct: number; validHours: 1 | 6 | 24 };
+export type { StrategyId, StrategyParams, StrategyStats };
+export type ParallelQuery = { kind: "all" | "chosen"; period: Period };
+export type ParallelCell = {
+  status: "waiting" | "no_entry" | "open" | "closed";
+  entryAt: string | null;
+  entryMarketPrice: number | null;
+  exitAt: string | null;
+  reason: "take_profit" | "stop_loss" | "time" | null;
+  returnPct: number | null;
+};
+export type ParallelRow = {
+  watchId: number;
+  address: string;
+  symbol: string | null;
+  image: boolean;
+  kind: "chosen" | "control";
+  rank: number | null;
+  startedAt: string;
+  cells: Record<StrategyId, ParallelCell>;
+};
+export type ParallelAnswer = { params: StrategyParams; summary: Record<StrategyId, StrategyStats>; rows: ParallelRow[] };
+
 const query = (params: Record<string, string>): string => new URLSearchParams(params).toString();
 const listPath = (name: string): string => `/api/lists/${encodeURIComponent(name)}`;
 
@@ -355,4 +412,10 @@ export const api = {
   settings: () => call<{ values: ConfigValues; fields: SettingField[] }>("/api/settings"),
   saveSettings: (changes: { path: string; value: number | string | string[] }[], restart: boolean) =>
     call<SaveResult>("/api/settings", { method: "PUT", body: JSON.stringify({ changes, restart }) }),
+  trades: () => call<{ trades: Trade[]; totals: TradeTotals }>("/api/trades"),
+  tokenTrades: (address: string) => call<TokenTrades>(`/api/token/${address}/trades`),
+  buy: (address: string, req: BuyRequest) => call<{ ok: true }>(`/api/token/${address}/trades`, { method: "POST", body: JSON.stringify(req) }),
+  sell: (id: number, part: "half" | "all") => call<{ ok: true }>(`/api/trades/${id}/sell`, { method: "POST", body: JSON.stringify({ part }) }),
+  cancelOrder: (id: number) => call<{ ok: true }>(`/api/trades/${id}/cancel`, { method: "POST", body: "{}" }),
+  parallel: (q: ParallelQuery) => call<ParallelAnswer>(`/api/parallel?${query(q)}`),
 };

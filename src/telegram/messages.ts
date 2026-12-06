@@ -2,6 +2,7 @@ import { NarrativeSchema } from "../analysis/narrative.ts";
 import type { SecurityResult } from "../analysis/security.ts";
 import type { TokenView, WaitingEntry } from "../db.ts";
 import type { EntryCheck } from "../sim/entry.ts";
+import type { ManualTrade } from "../sim/manual.ts";
 import type { Texts } from "../i18n/es.ts";
 
 // Telegram HTML messages. Everything that comes from a token creator is escaped.
@@ -129,4 +130,14 @@ export function formatSimBuy(
   ];
   if (watch.dex_url !== null) lines.push(`<a href="${escapeHtml(watch.dex_url)}">DexScreener</a>`);
   return lines.join("\n");
+}
+
+/** A "buy if it drops to…" order from the panel's manual simulator just filled. */
+export function formatManualFill(trade: ManualTrade, symbol: string | null, t: Texts): string {
+  const name = escapeHtml(symbol ?? `${trade.address.slice(0, 6)}…`);
+  return [
+    `🧪 <b>${t.manualFillTitle}</b> · $${name}`,
+    t.manualFill(trade.sizeUsd, formatPrice(trade.entryPrice ?? 0), formatPrice(trade.limitPrice ?? 0)),
+    t.manualNotOfficial,
+  ].join("\n");
 }

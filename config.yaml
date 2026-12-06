@@ -23,9 +23,10 @@ entry:
   max_holder_sell_pct: 50     # a top-10 holder selling more than this since the last check blocks the buy
   fee_pct: 1.75               # simulated fees (Jupiter 0.5 % new tokens + pool ~1.25 %); price impact is added on top
 
-# Ways to buy, simulated in parallel on the same waits (chosen + block peers) with the same size and
-# fee, and judged with the same simple exit. "lateral" is the entry rule above. Recomputed from the
-# saved prices every time: changing a value here also changes the past results.
+# EXPERIMENTAL, NOT OFFICIAL: the only official buys are the entry rule's ("lateral"). Other ways to
+# buy, simulated in parallel on the same waits (chosen + block peers) with the same size and fee, and
+# judged with the same simple exit, only as extra data for refining the rule and the analysis.
+# Recomputed from the saved prices every time: changing a value here also changes the past results.
 strategies:
   limit_drop_pct: 10          # "a bit lower": limit order this far below the proposal price, valid entry.max_wait_hours
   rebound_min_drop_pct: 30    # "rebound": after falling this far from the high since the proposal, buy the first 5-min rise with more buys than sells
@@ -49,7 +50,7 @@ tracking:
 briefing:
   time: "09:00"               # daily briefing, local time (HH:MM)
   horizon_hours: 24           # comparisons judge every buy over its first N hours (same span for all)
-  sections: [funnel, buys, strategies, comparisons, market, health]   # remove any you don't want
+  sections: [funnel, buys, comparisons, market, health]   # remove any you don't want; "strategies" adds the experimental ways to buy
 
 security:
   max_top_holder_pct: 15      # one wallet (not the pool) holding more than this → rejected

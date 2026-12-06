@@ -17,7 +17,7 @@ import { isDark, themeColors } from "../theme.ts";
 // Candles from GeckoTerminal drawn with Lightweight Charts (TradingView's open library), plus our own
 // marks: migration, proposal, simulated buy, DEX paid. Falls back to our 5-min snapshots as a line.
 
-export type Mark = { at: string; label: string; tone: "accent" | "mute" | "up" };
+export type Mark = { at: string; label: string; tone: "accent" | "mute" | "up" | "down" };
 const TF = [
   { id: "5m", label: "5 min", seconds: 300 },
   { id: "1h", label: "1 h", seconds: 3600 },

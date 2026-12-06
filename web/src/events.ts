@@ -1,5 +1,5 @@
 import type { FeedItem } from "./api.ts";
-import { int, pct, price, usd } from "./format.ts";
+import { int, money, pct, price, usd } from "./format.ts";
 
 // Turns one logged event into the feed's words: a label, its tone, a sentence and a detail line.
 
@@ -80,6 +80,12 @@ export function describe(item: FeedItem): Described {
       return { label: "guardado", tone: "accent", text: `Lo guardaste${str(d.list) && str(d.list) !== "general" ? ` en «${str(d.list)}»` : ""}.`, meta: null };
     case "unsaved":
       return { label: "quitado", tone: "mute", text: `Lo quitaste de ${str(d.list) && str(d.list) !== "general" ? `«${str(d.list)}»` : "guardados"}.`, meta: null };
+    case "manual_order":
+      return { label: "tu orden", tone: "mute", text: `Pusiste una orden: comprar ${money(num(d.sizeUsd), false)} si baja a ${price(num(d.limitPrice))} (−${int(num(d.dropPct))} %), válida ${int(num(d.validHours))} h.`, meta: "simulador manual, no oficial" };
+    case "manual_buy":
+      return { label: "tu compra", tone: "accent", text: `${d.kind === "limit" ? "Se ejecutó tu orden" : "Compraste"}: ${money(num(d.sizeUsd), false)} a ${price(num(d.entryPrice))}.`, meta: "simulador manual, no oficial" };
+    case "manual_sell":
+      return { label: "tu venta", tone: "accent", text: `Vendiste ${d.part === "half" ? "la mitad" : "todo"} a ${price(num(d.marketPrice))}: recuperas ${money(num(d.proceedsUsd), false)}.`, meta: "simulador manual, no oficial" };
     default:
       return { label: item.type, tone: "mute", text: "", meta: null };
   }

@@ -1,10 +1,11 @@
 import { Check, Copy } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { api, LoginRequired, type TokenDetail } from "../api.ts";
+import { api, LoginRequired, type TokenDetail, type Trade } from "../api.ts";
 import { CandleChart, type Mark } from "../components/CandleChart.tsx";
 import { SaveMenu } from "../components/SaveMenu.tsx";
 import { EntryBlock, HistoryBlock, NarrativeBlock, ProposalsBlock, ScoreBlock, SecurityBlock } from "../components/TickerBlocks.tsx";
 import { TokenAvatar } from "../components/TokenAvatar.tsx";
+import { TradePanel } from "../components/TradePanel.tsx";
 import { ago, int, pct, price, shortAddress, time, usd } from "../format.ts";
 import { tokenLinks } from "../links.ts";
 import { isDark, tag } from "../theme.ts";
@@ -41,6 +42,7 @@ function CopyAddress({ address }: { address: string }) {
 
 const SECTIONS: { id: string; label: string }[] = [
   { id: "grafico", label: "Gráfico" },
+  { id: "simulador", label: "Simulador" },
   { id: "seguridad", label: "Seguridad" },
   { id: "puntuacion", label: "Puntuación" },
   { id: "ia", label: "IA" },
@@ -53,6 +55,7 @@ export function Ticker({ address }: { address: string }) {
   const [d, setD] = useState<TokenDetail | null>(null);
   const [missing, setMissing] = useState(false);
   const [view, setView] = useState<"candles" | "dex">("candles");
+  const [trades, setTrades] = useState<Trade[]>([]); // my manual trades, for the chart marks
 
   useEffect(() => {
     setD(null);
@@ -75,8 +78,12 @@ export function Ticker({ address }: { address: string }) {
       m.push({ at: w.peak_at, label: "máx.", tone: "up" });
     }
     for (const b of d.buys) m.push({ at: b.bought_at, label: "compra", tone: "up" });
+    for (const tr of trades) {
+      if (tr.boughtAt !== null) m.push({ at: tr.boughtAt, label: "tu compra", tone: "up" });
+      for (const s of tr.sells) m.push({ at: s.at, label: "tu venta", tone: "down" });
+    }
     return m;
-  }, [d]);
+  }, [d, trades]);
 
   if (missing) return <p className="text-mute">No conozco este token: solo guardo los que han migrado desde que el bot está en marcha.</p>;
   if (d === null) return <p className="text-mute">Cargando…</p>;
@@ -172,6 +179,11 @@ export function Ticker({ address }: { address: string }) {
             className="h-[480px] w-full border-0"
           />
         )}
+      </section>
+
+      <section id="simulador" className="flex scroll-mt-14 flex-col gap-2.5" aria-label="Simulador manual">
+        <h2 className="m-0 text-lg font-semibold">Simulador manual</h2>
+        <TradePanel address={t.address} symbol={t.symbol} onTrades={setTrades} />
       </section>
 
       <div className="grid grid-cols-1 items-start gap-x-8 gap-y-(--sec) md:grid-cols-2">

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { api, type Status } from "../api.ts";
 import { ago } from "../format.ts";
 import { Search } from "./Search.tsx";
@@ -42,6 +42,9 @@ const NAV = [
 ];
 
 export function Layout({ children, onLogout }: { children: ReactNode; onLogout: () => void }) {
+  const [location] = useLocation();
+  // A section stays marked on its sub-pages too (Compras → /compras/manuales).
+  const isActive = (href: string): boolean => location === href || (href !== "/" && location.startsWith(`${href}/`));
   const logout = (): void => {
     api.logout().then(onLogout, (err: unknown) => console.error("[panel] logout failed:", err));
   };
@@ -54,7 +57,7 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
           </Link>
           <nav aria-label="Secciones" className="flex flex-wrap gap-x-5 gap-y-1">
             {NAV.map((n) => (
-              <Link key={n.href} href={n.href} className={(active) => (active ? "font-medium underline underline-offset-4" : "text-mute no-underline")}>
+              <Link key={n.href} href={n.href} className={isActive(n.href) ? "font-medium underline underline-offset-4" : "text-mute no-underline"}>
                 {n.label}
               </Link>
             ))}

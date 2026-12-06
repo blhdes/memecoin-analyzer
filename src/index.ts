@@ -10,6 +10,8 @@ import { installLogRedaction } from "./redact.ts";
 import { escapeHtml } from "./telegram/messages.ts";
 import { startProposals } from "./proposals.ts";
 import { processEntries } from "./sim/entry.ts";
+import { createManual, processManualOrders } from "./sim/manual.ts";
+import { formatManualFill } from "./telegram/messages.ts";
 import { createBot } from "./telegram/bot.ts";
 import { recheckDexPaid, startDetection } from "./watchlist.ts";
 
@@ -64,6 +66,8 @@ async function main(): Promise<void> {
   // Detection keeps running while paused: /pausa only stops proposals (Phase 5).
   // Funnel, cheap to expensive (improvement 10): market filter (detection) → security → narrative (LLM).
   // The score is recomputed every round because market data changes.
+  const manual = createManual(db.raw); // manual simulator (panel): its limit orders fill here
+  const symbolOf = db.raw.prepare("SELECT symbol FROM tokens WHERE address = ?");
   const detection = startDetection(config, db, async (candidates) => {
     if (candidates.length > 0) {
       console.log(`[main] candidates: ${candidates.map((c) => `${c.symbol} (${c.reason})`).join(", ")}`);
@@ -73,6 +77,15 @@ async function main(): Promise<void> {
     await analyzePending(config, db);
     rescoreWatching(config, db);
     await processEntries(config, db, t, (html, saveAddress) => bot.sendHtml(html, saveAddress));
+    await processManualOrders(
+      manual,
+      (address) => db.entrySnapshots(address),
+      (trade) => {
+        const symbol = symbolOf.get(trade.address)?.symbol;
+        db.logEvent("manual_buy", trade.address, { tradeId: trade.id, kind: "limit", sizeUsd: trade.sizeUsd, marketPrice: trade.marketPrice, entryPrice: trade.entryPrice });
+        return bot.sendHtml(formatManualFill(trade, typeof symbol === "string" ? symbol : null, t));
+      },
+    );
   });
   const proposals = startProposals(config, db, t, (html, saveAddress) => bot.sendHtml(html, saveAddress));
   const briefing = startBriefing(config, db, t, startedAt, (html) => bot.sendHtml(html));

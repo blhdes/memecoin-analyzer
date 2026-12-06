@@ -89,7 +89,7 @@ const FEED_TYPES = {
   all: null,
   proposals: ["proposal_sent", "block_skipped"],
   rejections: ["rejected", "drained"],
-  buys: ["entry_waiting", "sim_buy", "no_entry"],
+  buys: ["entry_waiting", "sim_buy", "no_entry", "manual_order", "manual_buy", "manual_sell"],
   sources: ["source_down", "source_up", "source_error"],
 } as const;
 export type FeedFilter = keyof typeof FEED_TYPES;

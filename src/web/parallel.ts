@@ -1,0 +1,121 @@
+import type { SQLInputValue } from "node:sqlite";
+import { z } from "zod";
+import type { Config } from "../config.ts";
+import type { Db } from "../db.ts";
+import { strategyParams, toWatchInput, type WatchRow } from "../sim/metrics.ts";
+import { compareStrategies, runStrategy, STRATEGY_IDS, type StrategyId, type StrategyParams, type StrategyStats } from "../sim/strategies.ts";
+import { mayHaveImage } from "./images.ts";
+
+// The "En paralelo" tab of Compras: the experimental ways to buy (src/sim/strategies.ts) on the
+// same waits, with the same simple exit. Not official: only for refining the rule and the analysis.
+
+export const ParallelFilters = z.object({
+  kind: z.enum(["all", "chosen"]).catch("all"),
+  period: z.enum(["24h", "7d", "all"]).catch("7d"),
+});
+export type ParallelFilters = z.infer<typeof ParallelFilters>;
+
+const PERIOD_MS = { "24h": 24 * 3_600_000, "7d": 7 * 24 * 3_600_000, all: null } as const;
+const LIMIT = 300;
+
+export type ParallelCell = {
+  status: "waiting" | "no_entry" | "open" | "closed";
+  entryAt: string | null;
+  entryMarketPrice: number | null;
+  exitAt: string | null;
+  reason: "take_profit" | "stop_loss" | "time" | null;
+  returnPct: number | null; // closed: final; open: as if sold now
+};
+export type ParallelRow = {
+  watchId: number;
+  address: string;
+  symbol: string | null;
+  image: boolean;
+  kind: "chosen" | "control";
+  rank: number | null;
+  startedAt: string;
+  cells: Record<StrategyId, ParallelCell>;
+};
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+export function createParallel(db: Db, getConfig: () => Config) {
+  return {
+    list(f: ParallelFilters, now = Date.now()): { params: StrategyParams; summary: Record<StrategyId, StrategyStats>; rows: ParallelRow[] } {
+      const params = strategyParams(getConfig());
+      const where: string[] = [];
+      const args: SQLInputValue[] = [];
+      const since = PERIOD_MS[f.period];
+      if (since !== null) {
+        where.push("w.started_at >= ?");
+        args.push(iso(now - since));
+      }
+      if (f.kind === "chosen") where.push("w.kind = 'chosen'");
+      const rows = db.raw
+        .prepare(
+          `SELECT w.id, w.token_address, w.block_id, w.kind, w.rank, w.started_at, w.start_price_usd, w.status,
+                  w.whales_exited_pp, b.bought_at, b.market_price, b.entry_price, b.size_usd,
+                  t.symbol, t.image_url, t.metadata_uri
+           FROM entry_watch w
+           JOIN tokens t ON t.address = w.token_address
+           LEFT JOIN sim_buys b ON b.watch_id = w.id
+           ${where.length > 0 ? `WHERE ${where.join(" AND ")}` : ""}
+           ORDER BY w.started_at DESC LIMIT ?`,
+        )
+        .all(...args, LIMIT);
+
+      const snapCache = new Map<string, ReturnType<Db["entrySnapshots"]>>();
+      const snapsOf = (address: string): ReturnType<Db["entrySnapshots"]> => {
+        let s = snapCache.get(address);
+        if (s === undefined) {
+          s = db.entrySnapshots(address);
+          snapCache.set(address, s);
+        }
+        return s;
+      };
+
+      const watches = rows.map((r) => {
+        const row: WatchRow = {
+          token_address: String(r.token_address),
+          block_id: String(r.block_id),
+          kind: r.kind === "chosen" ? "chosen" : "control",
+          rank: r.rank === null ? null : Number(r.rank),
+          started_at: String(r.started_at),
+          start_price_usd: r.start_price_usd === null ? null : Number(r.start_price_usd),
+          status: r.status === "bought" ? "bought" : r.status === "no_entry" ? "no_entry" : "waiting",
+          whales_exited_pp: r.whales_exited_pp === null ? null : Number(r.whales_exited_pp),
+          bought_at: r.bought_at === null ? null : String(r.bought_at),
+          market_price: r.market_price === null ? null : Number(r.market_price),
+          entry_price: r.entry_price === null ? null : Number(r.entry_price),
+          size_usd: r.size_usd === null ? null : Number(r.size_usd),
+        };
+        return { r, row, input: toWatchInput(row), snaps: snapsOf(row.token_address) };
+      });
+
+      const out = watches.map(({ r, row, input, snaps }): ParallelRow => {
+        const cells = {} as Record<StrategyId, ParallelCell>;
+        for (const id of STRATEGY_IDS) {
+          const t = runStrategy(id, input, snaps, now, params);
+          cells[id] =
+            t.status === "closed"
+              ? { status: "closed", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: iso(t.exit.at), reason: t.exit.reason, returnPct: t.exit.returnPct }
+              : t.status === "open"
+                ? { status: "open", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: null, reason: null, returnPct: t.returnPct }
+                : { status: t.status, entryAt: null, entryMarketPrice: null, exitAt: null, reason: null, returnPct: null };
+        }
+        return {
+          watchId: Number(r.id),
+          address: row.token_address,
+          symbol: r.symbol === null ? null : String(r.symbol),
+          image: mayHaveImage({ image_url: r.image_url === null ? null : String(r.image_url), metadata_uri: r.metadata_uri === null ? null : String(r.metadata_uri) }),
+          kind: row.kind,
+          rank: row.rank,
+          startedAt: row.started_at,
+          cells,
+        };
+      });
+
+      return { params, summary: compareStrategies(watches, now, params), rows: out };
+    },
+  };
+}

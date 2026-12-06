@@ -6,6 +6,7 @@ import type { ScoreResult } from "./analysis/score.ts";
 import type { SecurityResult, TopHolder } from "./analysis/security.ts";
 import type { EventData, EventType } from "./events.ts";
 import type { EntryCheck, EntrySnapshot } from "./sim/entry.ts";
+import { MANUAL_SCHEMA } from "./sim/manual.ts";
 import type { WatchRow } from "./sim/metrics.ts";
 import type { TokenMetadata } from "./sources/metadata.ts";
 
@@ -342,6 +343,7 @@ export function openDb(path: string) {
   // WAL lets the future web panel read while the bot writes (improvement 13).
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
+  db.exec(MANUAL_SCHEMA);
   addMissingColumns(db);
 
   const insertMigration = db.prepare(
@@ -488,13 +490,15 @@ export function openDb(path: string) {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   // Tokens out of the watchlist that still need prices: waiting for entry, a wait started recently
-  // (the parallel ways to buy and their exits are measured on every wait), or bought recently.
+  // (the parallel ways to buy and their exits are measured on every wait), bought recently, or with
+  // a manual order or position still open (the manual simulator).
   const tracked = db.prepare(
     `SELECT t.address, t.migrated_at FROM tokens t
      WHERE t.status != 'watching'
        AND (t.last_checked_at IS NULL OR t.last_checked_at <= ?)
        AND (EXISTS (SELECT 1 FROM entry_watch w WHERE w.token_address = t.address AND (w.status = 'waiting' OR w.started_at >= ?))
-         OR EXISTS (SELECT 1 FROM sim_buys b WHERE b.token_address = t.address AND b.bought_at >= ?))`,
+         OR EXISTS (SELECT 1 FROM sim_buys b WHERE b.token_address = t.address AND b.bought_at >= ?)
+         OR EXISTS (SELECT 1 FROM manual_trades m WHERE m.token_address = t.address AND m.status IN ('pending', 'open')))`,
   );
 
   const tokenExists = db.prepare("SELECT 1 FROM tokens WHERE address = ?");

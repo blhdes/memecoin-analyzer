@@ -69,3 +69,13 @@ export function minutes(m: number): string {
 }
 
 export const shortAddress = (a: string): string => `${a.slice(0, 6)}…${a.slice(-8)}`;
+
+/** Dollars with cents, signed by default: "+1,25 $", "−0,40 $". */
+export function money(n: number | null | undefined, signed = true): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "·";
+  const s = Math.abs(n).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${signed ? (n > 0 ? "+" : n < 0 ? "−" : "") : ""}${s} $`;
+}
+
+/** A fee or setting in %, up to two decimals and unsigned: "1,75 %". */
+export const feePct = (n: number): string => `${n.toLocaleString("es-ES", { maximumFractionDigits: 2 })} %`;

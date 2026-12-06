@@ -146,9 +146,9 @@ export const es = {
   statsEmpty: (label: string) => `${label}: sin datos aún`,
   fewData: "pocos datos",
   stratTitle: (size: number, tp: number, sl: number, hours: number) =>
-    `<b>Formas de comprar</b> (mismos tokens, ${size} $ cada compra; salida: +${tp} %, −${sl} % o a las ${hours} h; media tras comisiones)`,
+    `<b>Formas de comprar en paralelo</b> · experimental, no oficial (mismos tokens, ${size} $ cada compra; salida: +${tp} %, −${sl} % o a las ${hours} h; media tras comisiones)`,
   strategyName: (id: "at_proposal" | "limit" | "rebound" | "lateral", limitPct: number): string =>
-    ({ at_proposal: "Al proponer", limit: `Límite −${limitPct} %`, rebound: "Rebote", lateral: "Lateral (regla actual)" })[id],
+    ({ at_proposal: "Al proponer", limit: `Límite −${limitPct} %`, rebound: "Rebote", lateral: "Lateral (la regla oficial, con la misma salida)" })[id],
   stratLine: (label: string, bought: number, decided: number, closed: number, tp: number, sl: number, time: number,
     mean: string, win: string, pnl: string) =>
     `${label}: compró ${bought} de ${decided} · ${closed} cerradas (${tp} ganando, ${sl} cortadas, ${time} por tiempo): ` +
@@ -176,6 +176,9 @@ export const es = {
   alertUp: (name: string, minutes: number) => `🟢 <b>Fuente recuperada</b>: ${name} (caída ${minutes} min)`,
   restartedAfterCrash: "⚠️ El bot se ha reiniciado tras un cierre inesperado (fallo o corte de luz). Ya está en marcha otra vez.",
   simBuyTitle: "Compra simulada",
+  manualFillTitle: "Tu orden se ha ejecutado",
+  manualFill: (size: number, price: string, level: string) => `${size} $ comprados a ${price} (con comisión e impacto), tu orden era «si baja a ${level}».`,
+  manualNotOfficial: "Simulador manual: no cuenta en los resultados oficiales.",
   simBuyFill: (size: number, price: string, market: string, fee: number, impact: number) =>
     `${size} $ a ${price} (mercado ${market} + comisión ${fee} % + impacto ${impact} %)`,
   simBuyWhy: (waited: number, drop: number, range: number, buys: number) =>

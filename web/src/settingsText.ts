@@ -10,8 +10,8 @@ export const SECTIONS: SectionText[] = [
   { id: "entry", title: "Regla de entrada", intro: "Comprar antes del pump: todas las condiciones a la vez." },
   {
     id: "strategies",
-    title: "Formas de comprar",
-    intro: "Se simulan a la vez sobre los mismos tokens, con el mismo importe y comisión, y se juzgan con la misma salida. «Lateral» es la regla de entrada. Se recalculan con los precios guardados: cambiar un valor cambia también los resultados pasados.",
+    title: "Formas de comprar en paralelo",
+    intro: "Experimental, no oficial: la única compra oficial es la de la regla de entrada. Estas se simulan a la vez sobre los mismos tokens, con el mismo importe y comisión, y se juzgan con la misma salida, solo como datos para afinar la regla y el análisis. Se recalculan con los precios guardados: cambiar un valor cambia también los resultados pasados.",
   },
   { id: "simulation", title: "Compras simuladas" },
   { id: "filters", title: "Filtros de candidato" },
@@ -102,7 +102,7 @@ export const TEXT: Record<string, { label: string; help?: string; unit?: string 
 export const SECTION_OPTIONS: Record<string, string> = {
   funnel: "Embudo",
   buys: "Compras",
-  strategies: "Formas de comprar",
+  strategies: "Formas de comprar en paralelo (no oficial)",
   comparisons: "Comparaciones",
   market: "Mercado",
   health: "Latido",

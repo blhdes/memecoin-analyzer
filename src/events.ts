@@ -18,6 +18,9 @@ export type EventType =
   | "source_up"
   | "source_error"
   | "saved" // I saved it to my personal watchlist
-  | "unsaved";
+  | "unsaved"
+  | "manual_order" // manual simulator: I placed a "buy if it drops to…" order
+  | "manual_buy" // manual simulator: a buy (now, or a limit order that filled)
+  | "manual_sell";
 
 export type EventData = Record<string, unknown>;

@@ -1,0 +1,197 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Link } from "wouter";
+import { api, type ParallelAnswer, type ParallelCell, type ParallelQuery, type StrategyId, type StrategyParams, type StrategyStats } from "../../api.ts";
+import { signTone, Tabs } from "../../components/Tabs.tsx";
+import { TokenAvatar } from "../../components/TokenAvatar.tsx";
+import { dateTime, feePct, int, money, pct, time } from "../../format.ts";
+import { tag } from "../../theme.ts";
+
+// Compras → En paralelo: the experimental ways to buy (src/sim/strategies.ts) on the same waits,
+// judged with the same simple exit. NOT official: extra data for refining the rule and the analysis.
+
+const ORDER: StrategyId[] = ["at_proposal", "limit", "rebound", "lateral"];
+const FEW = 30;
+
+function strategyText(id: StrategyId, p: StrategyParams): { name: string; how: string } {
+  switch (id) {
+    case "at_proposal":
+      return { name: "Al proponer", how: "compra en cuanto se propone, a ese precio" };
+    case "limit":
+      return { name: `Límite −${p.limit_drop_pct} %`, how: `orden ${p.limit_drop_pct} % bajo el precio al proponer, válida ${p.max_wait_hours} h` };
+    case "rebound":
+      return { name: "Rebote", how: `tras caer ${p.rebound_min_drop_pct} % desde el máximo, primera subida de 5 min con más compras` };
+    case "lateral":
+      return { name: "Lateral (oficial)", how: "la regla de entrada, juzgada aquí con la misma salida" };
+  }
+}
+
+const KIND: { id: ParallelQuery["kind"]; label: string }[] = [
+  { id: "all", label: "Todos los puestos" },
+  { id: "chosen", label: "Solo elegidos" },
+];
+const PERIOD: { id: ParallelQuery["period"]; label: string }[] = [
+  { id: "24h", label: "24 h" },
+  { id: "7d", label: "7 días" },
+  { id: "all", label: "Todo" },
+];
+
+const SUMMARY_COLS = "lg:grid lg:grid-cols-[minmax(220px,1.8fr)_repeat(5,minmax(0,1fr))] lg:items-center lg:gap-4";
+const ROW_COLS = "lg:grid lg:grid-cols-[minmax(200px,1.5fr)_repeat(4,minmax(0,1fr))] lg:items-center lg:gap-4";
+
+function Cell({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-0.5">
+      <span className="label lg:hidden">{tag(label)}</span>
+      {children}
+    </div>
+  );
+}
+
+function SummaryRow({ id, s, p }: { id: StrategyId; s: StrategyStats; p: StrategyParams }) {
+  const t = strategyText(id, p);
+  const official = id === "lateral";
+  return (
+    <div className={`panel flex flex-wrap items-start gap-x-6 gap-y-3 ${SUMMARY_COLS}`}>
+      <div className="flex basis-full flex-col lg:basis-auto">
+        <span className={`font-semibold ${official ? "text-accent" : ""}`}>{t.name}</span>
+        <span className="text-sm text-mute">{t.how}</span>
+      </div>
+      <Cell label="compró">
+        <span className="num">
+          {int(s.bought)} <span className="text-mute">de {int(s.watches)}</span>
+        </span>
+      </Cell>
+      <Cell label="cerradas">
+        <span className="num">{int(s.closed)}</span>
+        <span className="text-xs text-mute">
+          {s.closed === 0 ? "·" : `${int(s.takeProfit)} objetivo · ${int(s.stopLoss)} corte · ${int(s.timeExit)} tiempo`}
+        </span>
+      </Cell>
+      <Cell label="media por operación">
+        <span className={`num ${signTone(s.meanReturnPct)}`}>{pct(s.meanReturnPct)}</span>
+        <span className="text-xs text-mute">{s.closed > 0 && s.closed < FEW ? "pocos datos" : s.closed >= FEW ? `mediana ${pct(s.medianReturnPct)}` : "·"}</span>
+      </Cell>
+      <Cell label="ganan">
+        <span className="num">{pct(s.winRatePct, false)}</span>
+      </Cell>
+      <Cell label="resultado">
+        <span className={`num ${signTone(s.pnlUsd)}`}>{s.closed === 0 ? "·" : money(s.pnlUsd)}</span>
+        <span className="text-xs text-mute">{s.open > 0 ? `${int(s.open)} abiertas ${money(s.openPnlUsd)}` : "·"}</span>
+      </Cell>
+    </div>
+  );
+}
+
+function Outcome({ c, p }: { c: ParallelCell; p: StrategyParams }) {
+  if (c.status === "waiting") return <span className="text-sm text-mute">esperando</span>;
+  if (c.status === "no_entry") return <span className="text-sm text-mute">no compró</span>;
+  const how =
+    c.status === "open"
+      ? `abierta · compra ${time(c.entryAt)}`
+      : c.reason === "take_profit"
+        ? `+${p.take_profit_pct} % a las ${time(c.exitAt)}`
+        : c.reason === "stop_loss"
+          ? `corte a las ${time(c.exitAt)}`
+          : `vendida a las ${p.max_hold_hours} h`;
+  return (
+    <>
+      <span className={`num ${signTone(c.returnPct)}`}>{c.returnPct === null ? "sin precio aún" : pct(c.returnPct)}</span>
+      <span className="text-xs text-mute">{how}</span>
+    </>
+  );
+}
+
+export function Parallel() {
+  const [q, setQ] = useState<ParallelQuery>({ kind: "all", period: "7d" });
+  const [data, setData] = useState<ParallelAnswer | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    const load = (): void => {
+      api.parallel(q).then(
+        (r) => current && setData(r),
+        (err: unknown) => console.error("[panel] parallel strategies failed:", err),
+      );
+    };
+    load();
+    const timer = setInterval(load, 60_000);
+    return () => {
+      current = false;
+      clearInterval(timer);
+    };
+  }, [q]);
+
+  const p = data?.params;
+  return (
+    <div className="flex flex-col gap-(--sec)">
+      <div className="flex max-w-[75ch] flex-col gap-1.5 text-mute">
+        <p className="m-0">
+          <span className="font-medium text-ink">Experimental, no oficial.</span> La única compra oficial es la de la regla de entrada (pestaña Oficial). Aquí se prueban otras formas de comprar sobre los mismos tokens, solo como datos para afinar la regla y el análisis.
+        </p>
+        {p !== undefined && (
+          <p className="m-0 text-sm">
+            Todas con {money(p.size_usd, false)} y comisión {feePct(p.fee_pct)} al comprar y al vender. La misma salida para todas: +{p.take_profit_pct} % (orden fija), −{p.stop_loss_pct} % (se ve cada 5 min, puede vender bastante más abajo) o a las {p.max_hold_hours} h. Se recalcula con los ajustes actuales (Ajustes → Formas de comprar en paralelo).
+          </p>
+        )}
+      </div>
+
+      <div className="flex flex-wrap gap-x-8">
+        <Tabs label="Puesto en el bloque" value={q.kind} onChange={(kind) => setQ({ ...q, kind })} options={KIND} />
+        <Tabs label="Periodo" value={q.period} onChange={(period) => setQ({ ...q, period })} options={PERIOD} />
+      </div>
+
+      {data === null && <p className="text-mute">Cargando…</p>}
+      {data !== null && p !== undefined && (
+        <>
+          <section aria-label="Resumen por forma de comprar" className="flex flex-col gap-(--gap)">
+            <div className={`hidden px-(--panel-pad) ${SUMMARY_COLS}`} aria-hidden="true">
+              {["forma de comprar", "compró", "cerradas", "media por operación", "ganan", "resultado"].map((h) => (
+                <span key={h} className="label">
+                  {tag(h)}
+                </span>
+              ))}
+            </div>
+            {ORDER.map((id) => (
+              <SummaryRow key={id} id={id} s={data.summary[id]} p={p} />
+            ))}
+          </section>
+
+          <section aria-label="Cada espera" className="flex flex-col gap-(--gap)">
+            <h2 className="m-0 text-lg font-semibold">
+              Cada token <span className="num text-base font-normal text-mute">{int(data.rows.length)}</span>
+            </h2>
+            {data.rows.length === 0 && <p className="text-mute">Nada con estos filtros todavía.</p>}
+            {data.rows.length > 0 && (
+              <div className={`hidden px-(--panel-pad) ${ROW_COLS}`} aria-hidden="true">
+                {["token", ...ORDER.map((id) => strategyText(id, p).name)].map((h) => (
+                  <span key={h} className="label">
+                    {tag(h)}
+                  </span>
+                ))}
+              </div>
+            )}
+            {data.rows.map((r) => (
+              <Link key={r.watchId} href={`/t/${r.address}`} className={`panel flex flex-wrap items-start gap-x-6 gap-y-3 no-underline ${ROW_COLS}`}>
+                <div className="flex min-w-0 basis-full items-center gap-3 lg:basis-auto">
+                  <TokenAvatar address={r.address} symbol={r.symbol} image={r.image} size={32} />
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate font-semibold">
+                      ${r.symbol ?? "?"}{" "}
+                      <span className={`text-sm font-normal ${r.kind === "chosen" ? "text-accent" : "text-mute"}`}>{r.kind === "chosen" ? "elegido" : `puesto ${int(r.rank)}`}</span>
+                    </span>
+                    <span className="text-sm text-mute">bloque de las {dateTime(r.startedAt)}</span>
+                  </div>
+                </div>
+                {ORDER.map((id) => (
+                  <Cell key={id} label={strategyText(id, p).name}>
+                    <Outcome c={r.cells[id]} p={p} />
+                  </Cell>
+                ))}
+              </Link>
+            ))}
+          </section>
+        </>
+      )}
+    </div>
+  );
+}
