@@ -224,9 +224,20 @@ export function createBot({ token, chatId, config, db, t, startedAt }: BotDeps) 
 
   return {
     async start(): Promise<void> {
-      await bot.api.setMyCommands(
-        Object.entries(t.commands).map(([command, description]) => ({ command, description })),
-      );
+      // Right after a restart (or at boot, before the network is up) the first call can time out:
+      // retry a few times before giving up (systemd would then restart the whole bot anyway).
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await bot.api.setMyCommands(
+            Object.entries(t.commands).map(([command, description]) => ({ command, description })),
+          );
+          break;
+        } catch (err) {
+          if (attempt >= 5) throw err;
+          console.warn(`[telegram] can't reach Telegram yet (attempt ${attempt}/5), retrying in 3 s:`, String(err));
+          await new Promise((r) => setTimeout(r, 3000));
+        }
+      }
       // bot.start() resolves only when the bot stops, so don't await it here.
       void bot.start({
         drop_pending_updates: true,
