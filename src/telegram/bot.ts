@@ -1,7 +1,7 @@
-import { Bot } from "grammy";
+import { Bot, InlineKeyboard } from "grammy";
 import { stringify } from "yaml";
 import type { Config } from "../config.ts";
-import type { Db, RecentToken } from "../db.ts";
+import type { Db, RecentToken, SavedToken } from "../db.ts";
 import type { Texts } from "../i18n/es.ts";
 import { escapeHtml, formatTop, formatUsd } from "./messages.ts";
 
@@ -46,6 +46,22 @@ function formatToken(tk: RecentToken, t: Texts): string {
   if (tk.market_cap_usd !== null) parts.push(`${t.mcap} ${formatUsd(tk.market_cap_usd)}`);
   parts.push(t.minutesAgo(Math.floor((Date.now() - Date.parse(tk.first_seen_at)) / 60_000)));
   return parts.join(" · ");
+}
+
+const saveKeyboard = (address: string, t: Texts): InlineKeyboard =>
+  new InlineKeyboard().text(t.saveButton, `save:${address}`);
+const savedKeyboard = (address: string, t: Texts): InlineKeyboard =>
+  new InlineKeyboard().text(t.savedButton, `unsave:${address}`);
+
+function formatSaved(tk: SavedToken, t: Texts): string {
+  const name = escapeHtml(tk.symbol ?? `${tk.address.slice(0, 6)}…`);
+  const label = tk.dex_url !== null ? `<a href="${escapeHtml(tk.dex_url)}">${name}</a>` : name;
+  const parts = [`⭐ ${label}`];
+  if (tk.score !== null) parts.push(t.points(tk.score));
+  if (tk.liquidity_usd !== null) parts.push(`${t.liq} ${formatUsd(tk.liquidity_usd)}`);
+  if (tk.market_cap_usd !== null) parts.push(`${t.mcap} ${formatUsd(tk.market_cap_usd)}`);
+  parts.push(t.savedAgo(Math.floor((Date.now() - Date.parse(tk.saved_at)) / 60_000)));
+  return `${parts.join(" · ")}\n<code>${escapeHtml(tk.address)}</code>`;
 }
 
 async function checkLlm(config: Config, t: Texts): Promise<string> {
@@ -123,6 +139,47 @@ export function createBot({ token, chatId, config, db, t, startedAt }: BotDeps) 
     });
   });
 
+  // Personal watchlist (no expiry). The web panel will add named lists; Telegram uses "general".
+  bot.callbackQuery(/^save:(.+)$/, async (ctx) => {
+    const address = ctx.match[1] ?? "";
+    if (!db.knowsToken(address)) return ctx.answerCallbackQuery({ text: t.unknownToken });
+    if (db.saveToken(address)) db.logEvent("saved", address, { via: "telegram_button" });
+    await ctx.editMessageReplyMarkup({ reply_markup: savedKeyboard(address, t) });
+    await ctx.answerCallbackQuery({ text: t.savedToast });
+  });
+
+  bot.callbackQuery(/^unsave:(.+)$/, async (ctx) => {
+    const address = ctx.match[1] ?? "";
+    if (db.unsaveToken(address)) db.logEvent("unsaved", address, { via: "telegram_button" });
+    await ctx.editMessageReplyMarkup({ reply_markup: saveKeyboard(address, t) });
+    await ctx.answerCallbackQuery({ text: t.unsavedToast });
+  });
+
+  bot.command("guardados", async (ctx) => {
+    const saved = db.savedTokens(20);
+    const body = saved.length === 0 ? t.savedEmpty : saved.map((tk) => formatSaved(tk, t)).join("\n\n");
+    await ctx.reply(`${t.savedTitle(saved.length)}\n\n${body}`, {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
+  });
+
+  bot.command("guardar", async (ctx) => {
+    const address = ctx.match.trim();
+    if (address === "") return ctx.reply(t.saveUsage, { parse_mode: "HTML" });
+    if (!db.knowsToken(address)) return ctx.reply(t.unknownToken);
+    if (db.saveToken(address)) db.logEvent("saved", address, { via: "telegram_command" });
+    await ctx.reply(t.savedToast);
+  });
+
+  bot.command("quitar", async (ctx) => {
+    const address = ctx.match.trim();
+    if (address === "") return ctx.reply(t.unsaveUsage, { parse_mode: "HTML" });
+    if (!db.unsaveToken(address)) return ctx.reply(t.notSaved);
+    db.logEvent("unsaved", address, { via: "telegram_command" });
+    await ctx.reply(t.unsavedToast);
+  });
+
   bot.command("top", async (ctx) => {
     await ctx.reply(formatTop(db.topScored(5), t), {
       parse_mode: "HTML",
@@ -149,8 +206,8 @@ export function createBot({ token, chatId, config, db, t, startedAt }: BotDeps) 
       });
       if (chatId !== undefined) await bot.api.sendMessage(chatId, t.started);
     },
-    /** Sends an HTML message to the owner's chat; returns its message id. */
-    async sendHtml(html: string): Promise<number | undefined> {
+    /** Sends an HTML message to the owner's chat (with a save button if `saveAddress`); returns its id. */
+    async sendHtml(html: string, saveAddress?: string): Promise<number | undefined> {
       if (chatId === undefined) {
         console.warn("[telegram] no chat id yet, message not sent");
         return undefined;
@@ -158,6 +215,7 @@ export function createBot({ token, chatId, config, db, t, startedAt }: BotDeps) 
       const message = await bot.api.sendMessage(chatId, html, {
         parse_mode: "HTML",
         link_preview_options: { is_disabled: true },
+        ...(saveAddress === undefined ? {} : { reply_markup: saveKeyboard(saveAddress, t) }),
       });
       return message.message_id;
     },

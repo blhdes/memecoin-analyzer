@@ -41,9 +41,9 @@ async function main(): Promise<void> {
     await recheckDexPaid(db);
     await analyzePending(config, db);
     rescoreWatching(config, db);
-    await processEntries(config, db, t, (html) => bot.sendHtml(html));
+    await processEntries(config, db, t, (html, saveAddress) => bot.sendHtml(html, saveAddress));
   });
-  const proposals = startProposals(config, db, t, (html) => bot.sendHtml(html));
+  const proposals = startProposals(config, db, t, (html, saveAddress) => bot.sendHtml(html, saveAddress));
 
   let stopping = false;
   const shutdown = async (signal: string): Promise<void> => {

@@ -10,7 +10,7 @@ proposals:
 
 simulation:
   buy_usd: 5                  # simulated buy size, 1–10 USD
-  control_buys_per_block: 2   # random non-chosen tokens bought as a control (0–5)
+  max_buys_per_block: 10      # every block candidate is simulated with its rank, up to this many
 
 # Entry rule ("buy before the pump"). All conditions must hold at the same time.
 entry:

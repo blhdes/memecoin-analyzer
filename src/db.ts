@@ -105,6 +105,15 @@ CREATE TABLE IF NOT EXISTS entry_watch (
   UNIQUE (token_address, block_id)
 );
 
+-- My personal watchlist: tokens I save by hand, never expire, grouped in lists (web panel later).
+CREATE TABLE IF NOT EXISTS saved_tokens (
+  token_address  TEXT NOT NULL REFERENCES tokens(address),
+  list_name      TEXT NOT NULL DEFAULT 'general',
+  saved_at       TEXT NOT NULL,
+  note           TEXT,
+  PRIMARY KEY (token_address, list_name)
+);
+
 CREATE TABLE IF NOT EXISTS bot_state (
   key            TEXT PRIMARY KEY,
   value          TEXT NOT NULL
@@ -143,6 +152,11 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["sim_buys", "market_price", "REAL"], // price before fee and impact
   ["sim_buys", "fee_pct", "REAL"],
   ["sim_buys", "impact_pct", "REAL"],
+  ["sim_buys", "rank", "INTEGER"], // position in its block by score (1 = best)
+  ["entry_watch", "rank", "INTEGER"],
+  ["entry_watch", "holders_at", "TEXT"], // when holders_json was taken
+  ["entry_watch", "last_big_sell_at", "TEXT"], // last time a top-10 holder was seen selling big
+  ["entry_watch", "whales_exited_pp", "REAL"], // top-10 share lost since the security check (points)
 ];
 
 function addMissingColumns(db: DatabaseSync): void {
@@ -220,9 +234,12 @@ export type WaitingEntry = {
   token_address: string;
   block_id: string;
   kind: "chosen" | "control";
+  rank: number | null;
   started_at: string;
   deadline: string;
   holders_json: string | null;
+  holders_at: string | null;
+  last_big_sell_at: string | null;
   symbol: string | null;
   dex_url: string | null;
   token_status: TokenStatus;
@@ -234,6 +251,7 @@ export type SimBuyInput = {
   address: string;
   blockId: string;
   kind: "chosen" | "control";
+  rank: number | null;
   at: Date;
   marketPrice: number;
   entryPrice: number;
@@ -264,6 +282,17 @@ export type TokenView = {
 
 // The latest security analysis of each token (one per token today; Phase 5 may add more).
 const LATEST_SECURITY = `a.id = (SELECT MAX(id) FROM analyses WHERE token_address = t.address AND security_json IS NOT NULL)`;
+
+export type SavedToken = {
+  address: string;
+  symbol: string | null;
+  dex_url: string | null;
+  status: TokenStatus;
+  saved_at: string;
+  score: number | null;
+  liquidity_usd: number | null;
+  market_cap_usd: number | null;
+};
 
 export type Db = ReturnType<typeof openDb>;
 
@@ -388,11 +417,15 @@ export function openDb(path: string) {
 
   const insertEvent = db.prepare("INSERT INTO events (at, type, token_address, data_json) VALUES (?, ?, ?, ?)");
   const openWatch = db.prepare(
-    `INSERT OR IGNORE INTO entry_watch (token_address, block_id, kind, started_at, deadline, start_price_usd)
-     VALUES (?, ?, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO entry_watch (token_address, block_id, kind, rank, started_at, deadline, start_price_usd)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const hasActiveWatch = db.prepare(
+    "SELECT 1 FROM entry_watch WHERE token_address = ? AND status IN ('waiting', 'bought') LIMIT 1",
   );
   const waitingEntries = db.prepare(
-    `SELECT w.id, w.token_address, w.block_id, w.kind, w.started_at, w.deadline, w.holders_json,
+    `SELECT w.id, w.token_address, w.block_id, w.kind, w.rank, w.started_at, w.deadline,
+            w.holders_json, w.holders_at, w.last_big_sell_at,
             t.symbol, t.dex_url, t.status AS token_status, a.security_json
      FROM entry_watch w
      JOIN tokens t ON t.address = w.token_address
@@ -405,11 +438,13 @@ export function openDb(path: string) {
      WHERE token_address = ? ORDER BY taken_at`,
   );
   const saveEntryCheck = db.prepare("UPDATE entry_watch SET last_check_json = ? WHERE id = ?");
-  const saveEntryHolders = db.prepare("UPDATE entry_watch SET holders_json = ? WHERE id = ?");
+  const saveEntryHolders = db.prepare(
+    "UPDATE entry_watch SET holders_json = ?, holders_at = ?, last_big_sell_at = ?, whales_exited_pp = ? WHERE id = ?",
+  );
   const closeEntry = db.prepare("UPDATE entry_watch SET status = ?, status_reason = ?, closed_at = ? WHERE id = ?");
   const insertSimBuy = db.prepare(
-    `INSERT INTO sim_buys (token_address, block_id, kind, bought_at, entry_price, size_usd, watch_id, market_price, fee_pct, impact_pct)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO sim_buys (token_address, block_id, kind, rank, bought_at, entry_price, size_usd, watch_id, market_price, fee_pct, impact_pct)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
   // Tokens out of the watchlist that still need prices: waiting for entry, or bought recently.
   const tracked = db.prepare(
@@ -418,6 +453,22 @@ export function openDb(path: string) {
        AND (t.last_checked_at IS NULL OR t.last_checked_at <= ?)
        AND (EXISTS (SELECT 1 FROM entry_watch w WHERE w.token_address = t.address AND w.status = 'waiting')
          OR EXISTS (SELECT 1 FROM sim_buys b WHERE b.token_address = t.address AND b.bought_at >= ?))`,
+  );
+
+  const tokenExists = db.prepare("SELECT 1 FROM tokens WHERE address = ?");
+  const saveToken = db.prepare(
+    "INSERT OR IGNORE INTO saved_tokens (token_address, list_name, saved_at) VALUES (?, ?, ?)",
+  );
+  const unsaveToken = db.prepare("DELETE FROM saved_tokens WHERE token_address = ? AND list_name = ?");
+  const savedTokens = db.prepare(
+    `SELECT t.address, t.symbol, t.dex_url, t.status, st.saved_at, a.score, s.liquidity_usd, s.market_cap_usd
+     FROM saved_tokens st
+     JOIN tokens t ON t.address = st.token_address
+     LEFT JOIN analyses a ON ${LATEST_SECURITY}
+     LEFT JOIN price_snapshots s ON s.token_address = t.address
+       AND s.taken_at = (SELECT MAX(taken_at) FROM price_snapshots WHERE token_address = t.address)
+     WHERE st.list_name = ?
+     ORDER BY st.saved_at DESC LIMIT ?`,
   );
 
   const getState = db.prepare("SELECT value FROM bot_state WHERE key = ?");
@@ -556,16 +607,22 @@ export function openDb(path: string) {
     logEvent(type: EventType, address: string | undefined, data: EventData = {}): void {
       insertEvent.run(new Date().toISOString(), type, address ?? null, JSON.stringify(data));
     },
+    /**
+     * The chosen token always gets its own watch. Other candidates are simulated only once: a token
+     * already waiting or bought (from an earlier block) is not opened again, to avoid double counting.
+     */
     openEntryWatch(
       address: string,
       blockId: string,
       kind: "chosen" | "control",
+      rank: number,
       at: Date,
       maxWaitHours: number,
     ): boolean {
+      if (kind === "control" && hasActiveWatch.get(address) !== undefined) return false;
       const price = (lastSnapshot.get(address) as LastSnapshot | undefined)?.price_usd ?? null;
       const deadline = new Date(at.getTime() + maxWaitHours * 3600_000).toISOString();
-      return Number(openWatch.run(address, blockId, kind, at.toISOString(), deadline, price).changes) > 0;
+      return Number(openWatch.run(address, blockId, kind, rank, at.toISOString(), deadline, price).changes) > 0;
     },
     waitingEntries(): WaitingEntry[] {
       return waitingEntries.all() as WaitingEntry[];
@@ -586,24 +643,43 @@ export function openDb(path: string) {
         sellsM5: r.sells_m5 ?? 0,
       }));
     },
-    saveEntryCheck(id: number, check: EntryCheck & { holdersSold?: number }): void {
+    saveEntryCheck(id: number, check: EntryCheck & { holders?: Record<string, unknown> }): void {
       saveEntryCheck.run(JSON.stringify({ ...check, at: new Date().toISOString() }), id);
     },
-    saveEntryHolders(id: number, holders: TopHolder[]): void {
-      saveEntryHolders.run(JSON.stringify(holders), id);
+    saveEntryHolders(
+      id: number,
+      holders: TopHolder[],
+      at: Date,
+      lastBigSellAt: string | null,
+      whalesExitedPp: number,
+    ): void {
+      saveEntryHolders.run(JSON.stringify(holders), at.toISOString(), lastBigSellAt, whalesExitedPp, id);
     },
     closeEntry(id: number, status: "bought" | "no_entry", reason: string | null, at: Date): void {
       closeEntry.run(status, reason, at.toISOString(), id);
     },
     insertSimBuy(b: SimBuyInput): void {
       insertSimBuy.run(
-        b.address, b.blockId, b.kind, b.at.toISOString(), b.entryPrice, b.sizeUsd,
+        b.address, b.blockId, b.kind, b.rank, b.at.toISOString(), b.entryPrice, b.sizeUsd,
         b.watchId, b.marketPrice, b.feePct, b.impactPct,
       );
     },
     /** Out-of-watchlist tokens due for a price snapshot (waiting for entry, or bought < `boughtAfter`). */
     trackedForSnapshots(checkedBefore: Date, boughtAfter: Date): { address: string; migrated_at: string }[] {
       return tracked.all(checkedBefore.toISOString(), boughtAfter.toISOString()) as { address: string; migrated_at: string }[];
+    },
+    knowsToken(address: string): boolean {
+      return tokenExists.get(address) !== undefined;
+    },
+    /** Returns false if it was already saved in that list. */
+    saveToken(address: string, list = "general"): boolean {
+      return Number(saveToken.run(address, list, new Date().toISOString()).changes) > 0;
+    },
+    unsaveToken(address: string, list = "general"): boolean {
+      return Number(unsaveToken.run(address, list).changes) > 0;
+    },
+    savedTokens(limit: number, list = "general"): SavedToken[] {
+      return savedTokens.all(list, limit) as SavedToken[];
     },
     recentTokens(limit: number, onlyWatching: boolean): RecentToken[] {
       return recent.all(onlyWatching ? 1 : 0, limit) as RecentToken[];

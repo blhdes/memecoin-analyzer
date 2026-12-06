@@ -1,7 +1,7 @@
 import type { SecurityResult, TopHolder } from "../analysis/security.ts";
 import { topHolders } from "../analysis/security.ts";
 import type { Config } from "../config.ts";
-import type { Db } from "../db.ts";
+import type { Db, WaitingEntry } from "../db.ts";
 import type { Texts } from "../i18n/es.ts";
 import { fetchRugReport } from "../sources/rugcheck.ts";
 import { formatSimBuy } from "../telegram/messages.ts";
@@ -73,16 +73,49 @@ export function simulatedFill(price: number, liquidityUsd: number, sizeUsd: numb
   return { price: price * (1 + (feePct + impactPct) / 100), impactPct };
 }
 
-export async function processEntries(config: Config, db: Db, t: Texts, send: (html: string) => Promise<unknown>) {
+const MIN = 60_000;
+
+type HolderCheck = { recentSellers: number; lastBigSellAt: string | null; whalesExitedPp: number };
+
+/**
+ * Big holders, refreshed once per window and right before any buy. What matters is WHEN they sell:
+ * - before the window (usually what caused the post-migration drop) is fine, even good: less supply
+ *   left waiting to be sold. It is only recorded (`whalesExitedPp`) to test that idea in Phase 7.
+ * - inside the window is bad: the "accumulation" would be buyers absorbing a whale's exit.
+ */
+async function refreshHolders(watch: WaitingEntry, now: Date, rules: Config["entry"], db: Db): Promise<HolderCheck> {
+  const security = JSON.parse(watch.security_json) as SecurityResult;
+  const current = topHolders(await fetchRugReport(watch.token_address));
+  const age = watch.holders_at === null ? Infinity : now.getTime() - Date.parse(watch.holders_at);
+  // Only a list taken inside the window can tell us about recent sells.
+  const previous =
+    watch.holders_json !== null && age <= (rules.window_minutes + 10) * MIN
+      ? (JSON.parse(watch.holders_json) as TopHolder[])
+      : undefined;
+  const sold = previous === undefined ? [] : holdersWhoSold(previous, current, rules.max_holder_sell_pct);
+  const lastBigSellAt = sold.length > 0 ? now.toISOString() : watch.last_big_sell_at;
+  const top10Now = current.reduce((sum, h) => sum + h.pct, 0);
+  const whalesExitedPp = Math.round((security.signals.top10Pct - top10Now) * 100) / 100; // > 0: big wallets left
+  db.saveEntryHolders(watch.id, current, now, lastBigSellAt, whalesExitedPp);
+  return { recentSellers: sold.length, lastBigSellAt, whalesExitedPp };
+}
+
+export async function processEntries(
+  config: Config,
+  db: Db,
+  t: Texts,
+  send: (html: string, saveAddress?: string) => Promise<unknown>,
+) {
   const rules = config.entry;
+  const windowMs = rules.window_minutes * MIN;
 
   for (const watch of db.waitingEntries()) {
     const now = new Date();
-    const label = watch.symbol ?? watch.token_address;
+    const label = `${watch.symbol ?? watch.token_address} (#${watch.rank ?? "?"} ${watch.kind})`;
     const close = (reason: string): void => {
       db.closeEntry(watch.id, "no_entry", reason, now);
-      db.logEvent("no_entry", watch.token_address, { kind: watch.kind, block: watch.block_id, reason });
-      console.log(`[entry] ${label} (${watch.kind}): no entry, ${reason}`);
+      db.logEvent("no_entry", watch.token_address, { kind: watch.kind, rank: watch.rank, block: watch.block_id, reason });
+      console.log(`[entry] ${label}: no entry, ${reason}`);
     };
     if (watch.token_status === "dead") {
       close("drained");
@@ -95,63 +128,63 @@ export async function processEntries(config: Config, db: Db, t: Texts, send: (ht
 
     const snaps = db.entrySnapshots(watch.token_address);
     const check = checkEntryRule(snaps, now.getTime(), rules);
-    db.saveEntryCheck(watch.id, check);
-    if (!check.ok) continue;
-
-    try {
-      // Only now, with the price rule met, spend an API call on the holders. "Recent" sells: compared
-      // with the previous holder check (the first time, with the security check).
-      const before =
-        watch.holders_json !== null
-          ? (JSON.parse(watch.holders_json) as TopHolder[])
-          : ((JSON.parse(watch.security_json) as SecurityResult).signals.topHolders ?? []);
-      const after = topHolders(await fetchRugReport(watch.token_address));
-      db.saveEntryHolders(watch.id, after);
-      const sold = holdersWhoSold(before, after, rules.max_holder_sell_pct);
-      if (sold.length > 0) {
-        db.saveEntryCheck(watch.id, { ...check, ok: false, holdersSold: sold.length });
-        console.log(`[entry] ${label}: price rule met but ${sold.length} big holder(s) sold recently, waiting`);
-        continue; // next round compares with the list just saved: only newer sells will block
-      }
-
-      const last = snaps.at(-1);
-      if (last === undefined) continue;
-      const size = config.simulation.buy_usd;
-      const fill = simulatedFill(last.price, last.liquidity, size, rules.fee_pct);
-      db.insertSimBuy({
-        watchId: watch.id,
-        address: watch.token_address,
-        blockId: watch.block_id,
-        kind: watch.kind,
-        at: now,
-        marketPrice: last.price,
-        entryPrice: fill.price,
-        sizeUsd: size,
-        feePct: rules.fee_pct,
-        impactPct: fill.impactPct,
-      });
-      db.closeEntry(watch.id, "bought", null, now);
-      db.logEvent("sim_buy", watch.token_address, {
-        kind: watch.kind,
-        block: watch.block_id,
-        sizeUsd: size,
-        marketPrice: last.price,
-        entryPrice: fill.price,
-        waitedMin: Math.round((now.getTime() - Date.parse(watch.started_at)) / 60_000),
-        ...check.details,
-      });
-      console.log(`[entry] ${label} (${watch.kind}): simulated buy of ${size} $ at ${fill.price}`);
-    } catch (err) {
-      console.error(`[entry] ${label}: buy step failed, will retry next round:`, err);
+    const holdersDue = watch.holders_at === null || now.getTime() - Date.parse(watch.holders_at) >= windowMs;
+    if (!check.ok && !holdersDue) {
+      db.saveEntryCheck(watch.id, check);
       continue;
     }
 
-    // Only the chosen token is announced; control buys stay in the event log.
-    if (watch.kind !== "chosen") continue;
+    let holders: HolderCheck;
+    try {
+      holders = await refreshHolders(watch, now, rules, db);
+    } catch (err) {
+      console.error(`[entry] ${label}: holder check failed, will retry next round:`, err);
+      db.saveEntryCheck(watch.id, check);
+      continue;
+    }
+    const cleanWindow =
+      holders.lastBigSellAt === null || now.getTime() - Date.parse(holders.lastBigSellAt) >= windowMs;
+    db.saveEntryCheck(watch.id, { ...check, ok: check.ok && cleanWindow, holders: { ...holders, cleanWindow } });
+    if (!check.ok) continue;
+    if (!cleanWindow) {
+      console.log(`[entry] ${label}: price rule met, but a big holder sold inside the window; waiting`);
+      continue;
+    }
+
     const last = snaps.at(-1);
     if (last === undefined) continue;
-    const fill = simulatedFill(last.price, last.liquidity, config.simulation.buy_usd, rules.fee_pct);
-    await send(formatSimBuy(watch, last.price, fill, config.simulation.buy_usd, rules.fee_pct, check, now, t)).catch(
+    const size = config.simulation.buy_usd;
+    const fill = simulatedFill(last.price, last.liquidity, size, rules.fee_pct);
+    db.insertSimBuy({
+      watchId: watch.id,
+      address: watch.token_address,
+      blockId: watch.block_id,
+      kind: watch.kind,
+      rank: watch.rank,
+      at: now,
+      marketPrice: last.price,
+      entryPrice: fill.price,
+      sizeUsd: size,
+      feePct: rules.fee_pct,
+      impactPct: fill.impactPct,
+    });
+    db.closeEntry(watch.id, "bought", null, now);
+    db.logEvent("sim_buy", watch.token_address, {
+      kind: watch.kind,
+      rank: watch.rank,
+      block: watch.block_id,
+      sizeUsd: size,
+      marketPrice: last.price,
+      entryPrice: fill.price,
+      waitedMin: Math.round((now.getTime() - Date.parse(watch.started_at)) / MIN),
+      whalesExitedPp: holders.whalesExitedPp,
+      ...check.details,
+    });
+    console.log(`[entry] ${label}: simulated buy of ${size} $ at ${fill.price}`);
+
+    // Only the chosen token is announced; the other buys stay in the event log.
+    if (watch.kind !== "chosen") continue;
+    await send(formatSimBuy(watch, last.price, fill, size, rules.fee_pct, check, now, t), watch.token_address).catch(
       (err: unknown) => console.error(`[entry] ${label}: bought, but the Telegram message failed:`, err),
     );
   }

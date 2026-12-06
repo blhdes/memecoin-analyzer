@@ -16,6 +16,8 @@ export type EventType =
   | "no_entry" // the entry rule never held within the wait window
   | "source_down"
   | "source_up"
-  | "source_error";
+  | "source_error"
+  | "saved" // I saved it to my personal watchlist
+  | "unsaved";
 
 export type EventData = Record<string, unknown>;

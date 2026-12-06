@@ -13,7 +13,7 @@ const ConfigSchema = z.object({
   }),
   simulation: z.object({
     buy_usd: z.number().min(1).max(10),
-    control_buys_per_block: z.number().int().min(0).max(5),
+    max_buys_per_block: z.number().int().min(1).max(30),
   }),
   detection: z.object({
     first_check_minutes: z.number().int().min(1).max(60),
