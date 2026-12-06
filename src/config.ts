@@ -20,6 +20,16 @@ const ConfigSchema = z.object({
     check_minutes: z.number().int().min(1).max(60),
     dead_liquidity_usd: z.number().min(0),
   }),
+  entry: z.object({
+    max_wait_hours: z.number().min(0.5).max(48),
+    window_minutes: z.number().int().min(10).max(240),
+    min_drop_from_peak_pct: z.number().min(0).max(100),
+    max_range_pct: z.number().min(0),
+    min_buy_share: z.number().min(0).max(1),
+    max_liquidity_drop_pct: z.number().min(0).max(100),
+    max_holder_sell_pct: z.number().min(0).max(100),
+    fee_pct: z.number().min(0).max(10),
+  }),
   watchlist: z.object({
     window_hours: z.number().int().min(1).max(168),
     traction_growth: z.number().min(0).max(10),

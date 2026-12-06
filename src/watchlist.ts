@@ -28,6 +28,8 @@ export async function recheckDexPaid(db: Db): Promise<void> {
       const now = new Date();
       if (!db.setDexPaid(token.address, paid.paidAt, now)) continue;
       db.markCandidate(token.address, "dex_paid", now);
+      db.logEvent("dex_paid", token.address, { paidAt: paid.paidAt });
+      db.logEvent("candidate", token.address, { reason: "dex_paid" });
       console.log(`[watchlist] ${token.symbol ?? token.address} paid DexScreener (${paid.paidAt ?? "time unknown"})`);
     } catch (err) {
       console.error(`[watchlist] DEX paid check failed for ${token.address}, will retry next round:`, err);
@@ -48,11 +50,14 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
   const d = config.detection;
   let checking = false;
 
-  const feed = connectMigrations((m) => {
-    if (db.insertMigration(m.mint, m.signature, m.at)) {
-      console.log(`[detection] migration ${m.mint} (pool ${m.pool ?? "unknown"})`);
-    }
-  });
+  const feed = connectMigrations(
+    (m) => {
+      if (db.insertMigration(m.mint, m.signature, m.at)) {
+        console.log(`[detection] migration ${m.mint} (pool ${m.pool ?? "unknown"})`);
+      }
+    },
+    (up) => db.logEvent(up ? "source_up" : "source_down", undefined, { source: "pumpportal" }),
+  );
 
   async function check(): Promise<void> {
     if (checking) return; // the previous check is still running
@@ -61,12 +66,23 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
       const now = new Date();
       const expired = db.expireWatchlist(new Date(now.getTime() - config.watchlist.window_hours * 3600_000));
       const due = db.dueForCheck(new Date(now.getTime() - d.first_check_minutes * 60_000));
-      if (due.length === 0) {
+      // Out of the watchlist but still needed (Phase 6): waiting for entry, or bought in the last
+      // `intensive_hours` (improvement 2: frequent prices to measure peaks and drawdowns).
+      const tracked = db.trackedForSnapshots(
+        new Date(now.getTime() - config.tracking.snapshot_minutes * 60_000 + 30_000),
+        new Date(now.getTime() - config.tracking.intensive_hours * 3600_000),
+      );
+      if (due.length + tracked.length === 0) {
         await onRound([]);
         return;
       }
 
-      const markets = await fetchMarkets(due.map((t) => t.address));
+      const markets = await fetchMarkets([...due, ...tracked].map((t) => t.address));
+      for (const token of tracked) {
+        const market = markets.get(token.address);
+        if (market === undefined || market.priceUsd === undefined) continue;
+        db.saveCheck(token.address, market, { ...market, priceUsd: market.priceUsd }, now);
+      }
       const candidates: Candidate[] = [];
       let dead = 0;
 
@@ -86,6 +102,9 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
 
         if (market.liquidityUsd < d.dead_liquidity_usd) {
           db.setStatus(token.address, "dead", "drained");
+          if (token.candidate_reason !== null) {
+            db.logEvent("drained", token.address, { symbol: market.symbol, liquidityUsd: market.liquidityUsd });
+          }
           dead++;
           continue;
         }
@@ -95,16 +114,23 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
           prev === undefined ? "new" : hasTraction(prev, market, config.watchlist.traction_growth) ? "traction" : undefined;
         if (reason === undefined) continue;
         db.markCandidate(token.address, reason, now);
+        db.logEvent("candidate", token.address, {
+          reason,
+          symbol: market.symbol,
+          liquidityUsd: market.liquidityUsd,
+          volumeH1: market.volumeH1,
+        });
         candidates.push({ address: token.address, symbol: market.symbol, reason, market });
       }
 
       console.log(
-        `[detection] checked ${due.length} (on DexScreener ${markets.size}), dead ${dead}, ` +
+        `[detection] checked ${due.length} + ${tracked.length} tracked (on DexScreener ${markets.size}), dead ${dead}, ` +
           `expired ${expired}, candidates ${candidates.length}`,
       );
       await onRound(candidates);
     } catch (err) {
       console.error("[detection] market check failed, will retry next round:", err);
+      db.logEvent("source_error", undefined, { step: "market_check", error: String(err) });
     } finally {
       checking = false;
     }

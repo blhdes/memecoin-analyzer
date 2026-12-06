@@ -20,6 +20,8 @@ export type RejectReason =
   | "top_holder"
   | "top10";
 
+export type TopHolder = { owner: string; pct: number };
+
 export type SecurityResult = {
   passed: boolean;
   reasons: RejectReason[];
@@ -35,6 +37,7 @@ export type SecurityResult = {
     insiders: number;
     holders: number | undefined;
     risks: { name: string; level: string }[];
+    topHolders?: TopHolder[]; // top 10 without pool/lockers; absent in checks made before Phase 6
   };
 };
 
@@ -44,6 +47,14 @@ function lpLockedPct(report: RugReport): number | undefined {
   if (total <= 0) return undefined;
   const locked = (report.markets ?? []).reduce((sum, m) => sum + (m.lp?.lpLockedUSD ?? 0), 0);
   return Math.min(100, (locked / total) * 100);
+}
+
+/** The 10 biggest real holders (pool and lockers excluded), biggest first. */
+export function topHolders(report: RugReport): TopHolder[] {
+  return realHolders(report)
+    .sort((a, b) => b.pct - a.pct)
+    .slice(0, 10)
+    .map((h) => ({ owner: h.owner, pct: Math.round(h.pct * 100) / 100 }));
 }
 
 function realHolders(report: RugReport): Holder[] {
@@ -87,6 +98,7 @@ export function evaluate(report: RugReport, dexPaid: boolean, dexPaidAt: string 
       insiders: report.graphInsidersDetected ?? 0,
       holders: report.totalHolders,
       risks,
+      topHolders: topHolders(report),
     },
   };
 }
@@ -116,6 +128,14 @@ export async function screenPending(config: Config, db: Db): Promise<void> {
       const uri = report.tokenMeta?.uri;
       if (uri !== null && uri !== undefined) db.setMetadataUri(token.address, uri);
       if (paid.paid) db.setDexPaid(token.address, paid.paidAt, now);
+      db.logEvent(result.passed ? "passed_security" : "rejected", token.address, {
+        symbol: token.symbol,
+        reasons: result.reasons,
+        dexPaid: result.signals.dexPaid,
+        insiders: result.signals.insiders,
+        topHolderPct: result.signals.topHolderPct,
+        top10Pct: result.signals.top10Pct,
+      });
       if (result.passed) {
         passed++;
         console.log(`[security] ${token.symbol ?? token.address} passed`);

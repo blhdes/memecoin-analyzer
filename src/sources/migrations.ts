@@ -15,11 +15,12 @@ const MigrationSchema = z.object({
 
 export type Migration = { mint: string; signature: string; pool: string | undefined; at: Date };
 
-export function connectMigrations(onMigration: (m: Migration) => void) {
+export function connectMigrations(onMigration: (m: Migration) => void, onStatus: (up: boolean) => void = () => {}) {
   let ws: WebSocket | undefined;
   let stopped = false;
   let retryMs = 1000;
   let lastMessageAt = Date.now();
+  let wasDown = false;
 
   // Some network failures leave a socket "open" but silent: close it so it reconnects.
   const watchdog = setInterval(() => {
@@ -37,6 +38,8 @@ export function connectMigrations(onMigration: (m: Migration) => void) {
       lastMessageAt = Date.now();
       ws?.send(JSON.stringify({ method: "subscribeMigration" }));
       console.log("[migrations] connected to PumpPortal");
+      if (wasDown) onStatus(true);
+      wasDown = false;
     });
 
     ws.addEventListener("message", (event) => {
@@ -63,6 +66,8 @@ export function connectMigrations(onMigration: (m: Migration) => void) {
     ws.addEventListener("close", () => {
       if (stopped) return;
       console.warn(`[migrations] connection closed, retrying in ${retryMs / 1000} s`);
+      if (!wasDown) onStatus(false);
+      wasDown = true;
       setTimeout(connect, retryMs);
       retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);
     });

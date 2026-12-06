@@ -121,6 +121,12 @@ export async function analyzePending(config: Config, db: Db): Promise<void> {
       const started = Date.now();
       const narrative = await describe({ name: token.name, symbol: token.symbol, metadata, site }, config);
       db.saveNarrative(token.analysis_id, narrative);
+      db.logEvent("described", token.address, {
+        symbol: token.symbol,
+        theme: narrative.theme,
+        themeDetail: narrative.theme_detail,
+        summary: narrative.summary_es,
+      });
       console.log(`[narrative] ${label}: ${narrative.theme} / ${narrative.theme_detail} (${Date.now() - started} ms)`);
     } catch (err) {
       console.error(`[narrative] ${label}: LLM failed, will retry next round:`, err);

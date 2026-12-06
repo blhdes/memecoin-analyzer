@@ -1,6 +1,7 @@
 import { NarrativeSchema } from "../analysis/narrative.ts";
 import type { SecurityResult } from "../analysis/security.ts";
-import type { TokenView } from "../db.ts";
+import type { TokenView, WaitingEntry } from "../db.ts";
+import type { EntryCheck } from "../sim/entry.ts";
 import type { Texts } from "../i18n/es.ts";
 
 // Telegram HTML messages. Everything that comes from a token creator is escaped.
@@ -97,4 +98,35 @@ export function formatTop(views: TokenView[], t: Texts): string {
     return `${i + 1}. ${t.points(v.score)} · ${label}${flags}${theme}`;
   });
   return `${t.topTitle}\n\n${rows.join("\n")}\n\n<i>${t.topLegend}</i>`;
+}
+
+/** Memecoin prices can be 0.0000001 $: show 3 significant digits without scientific notation. */
+export function formatPrice(n: number): string {
+  if (n <= 0 || !Number.isFinite(n)) return "0 $";
+  const decimals = Math.min(18, Math.max(2, -Math.floor(Math.log10(n)) + 2));
+  return `${n.toFixed(decimals)} $`;
+}
+
+export function formatSimBuy(
+  watch: WaitingEntry,
+  marketPrice: number,
+  fill: { price: number; impactPct: number },
+  sizeUsd: number,
+  feePct: number,
+  check: EntryCheck,
+  now: Date,
+  t: Texts,
+): string {
+  const name = escapeHtml(watch.symbol ?? `${watch.token_address.slice(0, 6)}…`);
+  const waited = Math.round((now.getTime() - Date.parse(watch.started_at)) / 60_000);
+  const d = check.details;
+  const lines = [
+    `🛒 <b>${t.simBuyTitle}</b> · $${name}`,
+    t.simBuyFill(sizeUsd, formatPrice(fill.price), formatPrice(marketPrice), feePct, Math.round(fill.impactPct * 100) / 100),
+    t.simBuyWhy(waited, Math.round(d.dropFromPeakPct), Math.round(d.rangePct), Math.round(d.buyShare * 100)),
+    "",
+    `<code>${escapeHtml(watch.token_address)}</code>`,
+  ];
+  if (watch.dex_url !== null) lines.push(`<a href="${escapeHtml(watch.dex_url)}">DexScreener</a>`);
+  return lines.join("\n");
 }

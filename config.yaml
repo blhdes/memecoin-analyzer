@@ -12,6 +12,17 @@ simulation:
   buy_usd: 5                  # simulated buy size, 1–10 USD
   control_buys_per_block: 2   # random non-chosen tokens bought as a control (0–5)
 
+# Entry rule ("buy before the pump"). All conditions must hold at the same time.
+entry:
+  max_wait_hours: 6           # give up ("no entry") after this
+  window_minutes: 30          # the recent window the rule looks at
+  min_drop_from_peak_pct: 30  # price at least this far below its peak since migration
+  max_range_pct: 15           # sideways: high vs low inside the window
+  min_buy_share: 0.5          # buys / all trades in the window must be above this
+  max_liquidity_drop_pct: 10  # the pool may not shrink more than this inside the window
+  max_holder_sell_pct: 50     # a top-10 holder selling more than this since the last check blocks the buy
+  fee_pct: 1                  # simulated fees (pool + network); price impact is added on top
+
 detection:
   first_check_minutes: 5      # wait after a migration before the first market check
   check_minutes: 5            # how often every watched token is re-checked
@@ -22,7 +33,7 @@ watchlist:
   traction_growth: 0.5        # "waking up" = 1h volume +50 % and more buys than last check
 
 tracking:
-  snapshot_minutes: 10        # price snapshot interval for the first hours
+  snapshot_minutes: 5         # price snapshot interval for bought / waiting tokens out of the watchlist
   intensive_hours: 48         # how long snapshots stay frequent
 
 briefing:

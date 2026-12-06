@@ -5,6 +5,7 @@ import { analyzePending } from "./analysis/narrative.ts";
 import { rescoreWatching } from "./analysis/score.ts";
 import { screenPending } from "./analysis/security.ts";
 import { startProposals } from "./proposals.ts";
+import { processEntries } from "./sim/entry.ts";
 import { createBot } from "./telegram/bot.ts";
 import { recheckDexPaid, startDetection } from "./watchlist.ts";
 
@@ -40,6 +41,7 @@ async function main(): Promise<void> {
     await recheckDexPaid(db);
     await analyzePending(config, db);
     rescoreWatching(config, db);
+    await processEntries(config, db, t, (html) => bot.sendHtml(html));
   });
   const proposals = startProposals(config, db, t, (html) => bot.sendHtml(html));
 

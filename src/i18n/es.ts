@@ -98,6 +98,11 @@ export const es = {
   liq: "liq",
   vol1h: "vol 1h",
   mcap: "mcap",
+  simBuyTitle: "Compra simulada",
+  simBuyFill: (size: number, price: string, market: string, fee: number, impact: number) =>
+    `${size} $ a ${price} (mercado ${market} + comisión ${fee} % + impacto ${impact} %)`,
+  simBuyWhy: (waited: number, drop: number, range: number, buys: number) =>
+    `Esperó ${waited} min desde la propuesta · ${drop} % bajo su máximo · rango reciente ${range} % · ${buys} % compras`,
 };
 
 export type Texts = typeof es;

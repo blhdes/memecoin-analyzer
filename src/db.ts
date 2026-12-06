@@ -3,7 +3,9 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Narrative } from "./analysis/narrative.ts";
 import type { ScoreResult } from "./analysis/score.ts";
-import type { SecurityResult } from "./analysis/security.ts";
+import type { SecurityResult, TopHolder } from "./analysis/security.ts";
+import type { EventData, EventType } from "./events.ts";
+import type { EntryCheck, EntrySnapshot } from "./sim/entry.ts";
 import type { TokenMetadata } from "./sources/metadata.ts";
 
 // All timestamps are UTC ISO strings. Every candidate is stored, not only the chosen ones
@@ -75,6 +77,34 @@ CREATE TABLE IF NOT EXISTS proposals (
   message_id       INTEGER
 );
 
+-- Phase 6: the analyzer's main actions, for the web panel feed.
+CREATE TABLE IF NOT EXISTS events (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  at             TEXT NOT NULL,
+  type           TEXT NOT NULL,
+  token_address  TEXT,
+  data_json      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_events_at ON events(at);
+CREATE INDEX IF NOT EXISTS idx_events_token ON events(token_address);
+
+-- Phase 6: tokens waiting for the entry rule (chosen + control peers of a block).
+CREATE TABLE IF NOT EXISTS entry_watch (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_address    TEXT NOT NULL REFERENCES tokens(address),
+  block_id         TEXT NOT NULL,
+  kind             TEXT NOT NULL CHECK (kind IN ('chosen', 'control')),
+  started_at       TEXT NOT NULL,
+  deadline         TEXT NOT NULL,
+  start_price_usd  REAL,             -- price when the wait started ("buy at proposal" baseline)
+  status           TEXT NOT NULL DEFAULT 'waiting', -- waiting | bought | no_entry
+  status_reason    TEXT,
+  last_check_json  TEXT,             -- latest entry-rule evaluation
+  holders_json     TEXT,             -- latest big-holder list (to spot recent sells)
+  closed_at        TEXT,
+  UNIQUE (token_address, block_id)
+);
+
 CREATE TABLE IF NOT EXISTS bot_state (
   key            TEXT PRIMARY KEY,
   value          TEXT NOT NULL
@@ -108,6 +138,11 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["analyses", "score_json", "TEXT"],
   // Phase 5: proposals
   ["tokens", "proposal_considered_at", "TEXT"], // last block this token took part in
+  // Phase 6: simulated buys
+  ["sim_buys", "watch_id", "INTEGER"],
+  ["sim_buys", "market_price", "REAL"], // price before fee and impact
+  ["sim_buys", "fee_pct", "REAL"],
+  ["sim_buys", "impact_pct", "REAL"],
 ];
 
 function addMissingColumns(db: DatabaseSync): void {
@@ -135,7 +170,7 @@ export type SnapshotInput = {
   sellsH1: number;
 };
 
-export type LastSnapshot = { liquidity_usd: number; volume_h1_usd: number; buys_h1: number };
+export type LastSnapshot = { price_usd: number; liquidity_usd: number; volume_h1_usd: number; buys_h1: number };
 
 export type RecentToken = {
   address: string;
@@ -180,6 +215,33 @@ export type ScoringRow = {
 
 export type BlockCandidate = { address: string; symbol: string | null; score: number };
 
+export type WaitingEntry = {
+  id: number;
+  token_address: string;
+  block_id: string;
+  kind: "chosen" | "control";
+  started_at: string;
+  deadline: string;
+  holders_json: string | null;
+  symbol: string | null;
+  dex_url: string | null;
+  token_status: TokenStatus;
+  security_json: string;
+};
+
+export type SimBuyInput = {
+  watchId: number;
+  address: string;
+  blockId: string;
+  kind: "chosen" | "control";
+  at: Date;
+  marketPrice: number;
+  entryPrice: number;
+  sizeUsd: number;
+  feePct: number;
+  impactPct: number;
+};
+
 /** Everything a proposal message or /top needs about one scored token. */
 export type TokenView = {
   address: string;
@@ -221,10 +283,11 @@ export function openDb(path: string) {
     `UPDATE tokens SET status = 'expired', status_reason = 'window' WHERE status = 'watching' AND first_seen_at < ?`,
   );
   const due = db.prepare(
-    `SELECT address, migrated_at FROM tokens WHERE status = 'watching' AND migrated_at <= ? ORDER BY migrated_at`,
+    `SELECT address, migrated_at, candidate_reason FROM tokens
+     WHERE status = 'watching' AND migrated_at <= ? ORDER BY migrated_at`,
   );
   const lastSnapshot = db.prepare(
-    `SELECT liquidity_usd, volume_h1_usd, buys_h1 FROM price_snapshots
+    `SELECT price_usd, liquidity_usd, volume_h1_usd, buys_h1 FROM price_snapshots
      WHERE token_address = ? ORDER BY taken_at DESC LIMIT 1`,
   );
   const insertSnapshot = db.prepare(
@@ -323,6 +386,40 @@ export function openDb(path: string) {
   const tokenView = db.prepare(`${VIEW} AND t.address = ?`);
   const topScored = db.prepare(`${VIEW} AND t.status = 'watching' ORDER BY a.score DESC LIMIT ?`);
 
+  const insertEvent = db.prepare("INSERT INTO events (at, type, token_address, data_json) VALUES (?, ?, ?, ?)");
+  const openWatch = db.prepare(
+    `INSERT OR IGNORE INTO entry_watch (token_address, block_id, kind, started_at, deadline, start_price_usd)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+  );
+  const waitingEntries = db.prepare(
+    `SELECT w.id, w.token_address, w.block_id, w.kind, w.started_at, w.deadline, w.holders_json,
+            t.symbol, t.dex_url, t.status AS token_status, a.security_json
+     FROM entry_watch w
+     JOIN tokens t ON t.address = w.token_address
+     JOIN analyses a ON ${LATEST_SECURITY}
+     WHERE w.status = 'waiting'
+     ORDER BY w.kind = 'chosen' DESC, w.started_at`,
+  );
+  const entrySnapshots = db.prepare(
+    `SELECT taken_at, price_usd, liquidity_usd, buys_m5, sells_m5 FROM price_snapshots
+     WHERE token_address = ? ORDER BY taken_at`,
+  );
+  const saveEntryCheck = db.prepare("UPDATE entry_watch SET last_check_json = ? WHERE id = ?");
+  const saveEntryHolders = db.prepare("UPDATE entry_watch SET holders_json = ? WHERE id = ?");
+  const closeEntry = db.prepare("UPDATE entry_watch SET status = ?, status_reason = ?, closed_at = ? WHERE id = ?");
+  const insertSimBuy = db.prepare(
+    `INSERT INTO sim_buys (token_address, block_id, kind, bought_at, entry_price, size_usd, watch_id, market_price, fee_pct, impact_pct)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  // Tokens out of the watchlist that still need prices: waiting for entry, or bought recently.
+  const tracked = db.prepare(
+    `SELECT t.address, t.migrated_at FROM tokens t
+     WHERE t.status != 'watching'
+       AND (t.last_checked_at IS NULL OR t.last_checked_at <= ?)
+       AND (EXISTS (SELECT 1 FROM entry_watch w WHERE w.token_address = t.address AND w.status = 'waiting')
+         OR EXISTS (SELECT 1 FROM sim_buys b WHERE b.token_address = t.address AND b.bought_at >= ?))`,
+  );
+
   const getState = db.prepare("SELECT value FROM bot_state WHERE key = ?");
   const setState = db.prepare(
     "INSERT INTO bot_state (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
@@ -358,8 +455,8 @@ export function openDb(path: string) {
       return Number(expire.run(seenBefore.toISOString()).changes);
     },
     /** Watched tokens that migrated before `migratedBefore` (so DexScreener had time to index them). */
-    dueForCheck(migratedBefore: Date): { address: string; migrated_at: string }[] {
-      return due.all(migratedBefore.toISOString()) as { address: string; migrated_at: string }[];
+    dueForCheck(migratedBefore: Date): { address: string; migrated_at: string; candidate_reason: string | null }[] {
+      return due.all(migratedBefore.toISOString()) as { address: string; migrated_at: string; candidate_reason: string | null }[];
     },
     lastSnapshot(address: string): LastSnapshot | undefined {
       return lastSnapshot.get(address) as LastSnapshot | undefined;
@@ -455,6 +552,58 @@ export function openDb(path: string) {
     },
     topScored(limit: number): TokenView[] {
       return topScored.all(limit) as TokenView[];
+    },
+    logEvent(type: EventType, address: string | undefined, data: EventData = {}): void {
+      insertEvent.run(new Date().toISOString(), type, address ?? null, JSON.stringify(data));
+    },
+    openEntryWatch(
+      address: string,
+      blockId: string,
+      kind: "chosen" | "control",
+      at: Date,
+      maxWaitHours: number,
+    ): boolean {
+      const price = (lastSnapshot.get(address) as LastSnapshot | undefined)?.price_usd ?? null;
+      const deadline = new Date(at.getTime() + maxWaitHours * 3600_000).toISOString();
+      return Number(openWatch.run(address, blockId, kind, at.toISOString(), deadline, price).changes) > 0;
+    },
+    waitingEntries(): WaitingEntry[] {
+      return waitingEntries.all() as WaitingEntry[];
+    },
+    entrySnapshots(address: string): EntrySnapshot[] {
+      const rows = entrySnapshots.all(address) as {
+        taken_at: string;
+        price_usd: number;
+        liquidity_usd: number | null;
+        buys_m5: number | null;
+        sells_m5: number | null;
+      }[];
+      return rows.map((r) => ({
+        at: Date.parse(r.taken_at),
+        price: r.price_usd,
+        liquidity: r.liquidity_usd ?? 0,
+        buysM5: r.buys_m5 ?? 0,
+        sellsM5: r.sells_m5 ?? 0,
+      }));
+    },
+    saveEntryCheck(id: number, check: EntryCheck & { holdersSold?: number }): void {
+      saveEntryCheck.run(JSON.stringify({ ...check, at: new Date().toISOString() }), id);
+    },
+    saveEntryHolders(id: number, holders: TopHolder[]): void {
+      saveEntryHolders.run(JSON.stringify(holders), id);
+    },
+    closeEntry(id: number, status: "bought" | "no_entry", reason: string | null, at: Date): void {
+      closeEntry.run(status, reason, at.toISOString(), id);
+    },
+    insertSimBuy(b: SimBuyInput): void {
+      insertSimBuy.run(
+        b.address, b.blockId, b.kind, b.at.toISOString(), b.entryPrice, b.sizeUsd,
+        b.watchId, b.marketPrice, b.feePct, b.impactPct,
+      );
+    },
+    /** Out-of-watchlist tokens due for a price snapshot (waiting for entry, or bought < `boughtAfter`). */
+    trackedForSnapshots(checkedBefore: Date, boughtAfter: Date): { address: string; migrated_at: string }[] {
+      return tracked.all(checkedBefore.toISOString(), boughtAfter.toISOString()) as { address: string; migrated_at: string }[];
     },
     recentTokens(limit: number, onlyWatching: boolean): RecentToken[] {
       return recent.all(onlyWatching ? 1 : 0, limit) as RecentToken[];
