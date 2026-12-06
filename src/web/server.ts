@@ -1,0 +1,256 @@
+import { execFile } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { Hono } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
+import { secureHeaders } from "hono/secure-headers";
+import { streamSSE } from "hono/streaming";
+import { z } from "zod";
+import { loadConfig } from "../config.ts";
+import { openDb } from "../db.ts";
+import { installLogRedaction } from "../redact.ts";
+import { createAuth } from "./auth.ts";
+import { fetchCandles, TIMEFRAMES, type Timeframe } from "./candles.ts";
+import { FEED_FILTERS, openQueries, type FeedFilter } from "./queries.ts";
+
+// Phase 8: the personal web panel. A separate service from the bot: if the panel breaks, the bot
+// keeps running. Listens on 127.0.0.1 only; Tailscale (`tailscale serve`) is the only way in,
+// so it is never reachable from the internet. Password + session cookie on top.
+
+const WebEnvSchema = z.object({
+  WEB_PASSWORD_HASH: z.string().startsWith("scrypt$", "run `npm run password` on the tower first"),
+  WEB_PORT: z.coerce.number().int().min(1024).max(65535).default(8787),
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
+});
+
+const Address = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, "not a Solana address");
+const COOKIE = "mc_session";
+const DIST = "web/dist";
+
+/** Midnight in Madrid as a Date (the panel's "today"), whatever the tower's clock zone. */
+function madridMidnight(now = new Date()): Date {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Europe/Madrid",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    })
+      .formatToParts(now)
+      .map((p) => [p.type, Number(p.value)]),
+  );
+  const asUtc = Date.UTC(parts.year ?? 0, (parts.month ?? 1) - 1, parts.day ?? 1, parts.hour ?? 0, parts.minute ?? 0, parts.second ?? 0);
+  const offsetMs = asUtc - Math.floor(now.getTime() / 1000) * 1000;
+  return new Date(Date.UTC(parts.year ?? 0, (parts.month ?? 1) - 1, parts.day ?? 1) - offsetMs);
+}
+
+/** Is the bot's systemd service running? Cached: the header asks often. */
+let botActive: { at: number; value: string } = { at: 0, value: "unknown" };
+function botServiceState(): Promise<string> {
+  if (Date.now() - botActive.at < 15_000) return Promise.resolve(botActive.value);
+  return new Promise((resolve) => {
+    execFile("systemctl", ["--user", "is-active", "memecoin"], { timeout: 3000 }, (err, stdout) => {
+      const value = stdout.trim() || (err !== null ? "unknown" : "inactive");
+      botActive = { at: Date.now(), value };
+      resolve(value);
+    });
+  });
+}
+
+function main(): void {
+  const config = loadConfig();
+  if (existsSync(".env")) process.loadEnvFile(".env");
+  const envResult = WebEnvSchema.safeParse(process.env);
+  if (!envResult.success) {
+    // Not configured yet (no password): exit with 78 so systemd doesn't keep restarting us.
+    console.error(`[web] not configured (.env):\n${z.prettifyError(envResult.error)}`);
+    process.exit(78);
+  }
+  const env = envResult.data;
+  installLogRedaction(env.TELEGRAM_BOT_TOKEN === undefined ? [] : [env.TELEGRAM_BOT_TOKEN]);
+
+  const db = openDb(config.database.path); // writes: saved tokens + their events
+  const q = openQueries(config.database.path); // reads
+  const auth = createAuth(env.WEB_PASSWORD_HASH);
+
+  const app = new Hono();
+
+  app.use(
+    "*",
+    secureHeaders({
+      contentSecurityPolicy: {
+        defaultSrc: ["'self'"],
+        scriptSrc: ["'self'"],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: ["'self'", "data:", "https:"],
+        fontSrc: ["'self'"],
+        connectSrc: ["'self'"],
+        frameSrc: ["https://dexscreener.com"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'none'"],
+        formAction: ["'self'"],
+      },
+      referrerPolicy: "no-referrer",
+      strictTransportSecurity: false, // Tailscale terminates HTTPS
+    }),
+  );
+
+  // Writes only from our own pages: the browser's Origin must match the host it called.
+  app.use("/api/*", async (c, next) => {
+    if (c.req.method !== "GET") {
+      const origin = c.req.header("origin");
+      const host = c.req.header("x-forwarded-host") ?? c.req.header("host");
+      if (origin === undefined || host === undefined || new URL(origin).host !== host) {
+        console.warn(`[web] blocked ${c.req.method} ${c.req.path}: origin ${origin ?? "none"} vs host ${host ?? "none"}`);
+        return c.json({ error: "forbidden" }, 403);
+      }
+    }
+    if (c.req.path === "/api/login") return next();
+    if (!auth.isValid(getCookie(c, COOKIE))) return c.json({ error: "login" }, 401);
+    return next();
+  });
+
+  app.post("/api/login", async (c) => {
+    const body = z.object({ password: z.string().min(1).max(200) }).safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "wrong" }, 400);
+    const result = auth.login(body.data.password);
+    if (!result.ok) return c.json({ error: result.reason, retryInMin: result.retryInMin }, result.reason === "locked" ? 429 : 401);
+    setCookie(c, COOKIE, result.token, { httpOnly: true, secure: true, sameSite: "Strict", path: "/", maxAge: auth.maxAgeSeconds });
+    console.log("[web] login ok");
+    return c.json({ ok: true });
+  });
+
+  app.post("/api/logout", (c) => {
+    auth.logout(getCookie(c, COOKIE));
+    deleteCookie(c, COOKIE, { path: "/" });
+    return c.json({ ok: true });
+  });
+
+  app.get("/api/session", (c) => c.json({ ok: true }));
+
+  const FilterParam = z.enum(FEED_FILTERS as [FeedFilter, ...FeedFilter[]]).catch("all");
+
+  app.get("/api/feed", (c) => {
+    const filter = FilterParam.parse(c.req.query("filter"));
+    const before = z.coerce.number().int().positive().optional().catch(undefined).parse(c.req.query("before"));
+    return c.json({ items: q.feed({ filter, before, limit: 50 }) });
+  });
+
+  // Live feed: pushes new events as they are logged (Server-Sent Events, no page reload).
+  app.get("/api/feed/live", (c) => {
+    const filter = FilterParam.parse(c.req.query("filter"));
+    return streamSSE(c, async (stream) => {
+      let open = true;
+      stream.onAbort(() => {
+        open = false;
+      });
+      let last = q.lastEventId();
+      await stream.writeSSE({ event: "ready", data: String(last) }); // tells the page it is live
+      while (open) {
+        const items = q.feed({ filter, after: last, limit: 50 });
+        const newest = items[0];
+        if (newest !== undefined) {
+          last = newest.id;
+          await stream.writeSSE({ event: "items", data: JSON.stringify(items) });
+        }
+        await stream.sleep(2000);
+      }
+    });
+  });
+
+  app.get("/api/today", (c) => c.json({ since: madridMidnight().toISOString(), funnel: db.funnel(madridMidnight()) }));
+
+  app.get("/api/status", async (c) => c.json({ ...q.status(), bot: await botServiceState() }));
+
+  app.get("/api/search", (c) => {
+    const term = z.string().trim().min(1).max(64).safeParse(c.req.query("q"));
+    if (!term.success) return c.json({ results: [] });
+    return c.json({ results: q.search(term.data) });
+  });
+
+  app.get("/api/token/:address", (c) => {
+    const address = Address.safeParse(c.req.param("address"));
+    if (!address.success) return c.json({ error: "address" }, 400);
+    const detail = q.token(address.data);
+    if (detail === undefined) return c.json({ error: "unknown" }, 404);
+    return c.json(detail);
+  });
+
+  app.get("/api/token/:address/candles", async (c) => {
+    const address = Address.safeParse(c.req.param("address"));
+    if (!address.success) return c.json({ error: "address" }, 400);
+    const tf = z.enum(Object.keys(TIMEFRAMES) as [Timeframe, ...Timeframe[]]).catch("5m").parse(c.req.query("tf"));
+    const detail = q.token(address.data);
+    if (detail === undefined) return c.json({ error: "unknown" }, 404);
+    const pool = detail.token.pair_address;
+    const snapshots = (): { source: "snapshots"; points: { at: string; price: number }[] } => ({
+      source: "snapshots",
+      points: q.snapshots(address.data),
+    });
+    if (typeof pool !== "string") return c.json({ ...snapshots(), note: "no pool yet" });
+    try {
+      const { candles, cached } = await fetchCandles(pool, tf);
+      return c.json({ source: "geckoterminal", tf, cached, candles });
+    } catch (err) {
+      console.error(`[web] candles failed for ${address.data}, using our snapshots:`, err);
+      return c.json({ ...snapshots(), note: String(err) });
+    }
+  });
+
+  const ListName = z.string().trim().min(1).max(40).catch("general");
+
+  app.post("/api/token/:address/save", async (c) => {
+    const address = Address.safeParse(c.req.param("address"));
+    if (!address.success || !db.knowsToken(address.data)) return c.json({ error: "unknown" }, 404);
+    const body = (await c.req.json().catch(() => ({}))) as { list?: unknown };
+    const list = ListName.parse(body.list);
+    if (db.saveToken(address.data, list)) db.logEvent("saved", address.data, { via: "web", list });
+    return c.json({ ok: true, lists: q.token(address.data)?.lists ?? [] });
+  });
+
+  app.delete("/api/token/:address/save", (c) => {
+    const address = Address.safeParse(c.req.param("address"));
+    if (!address.success) return c.json({ error: "address" }, 400);
+    const list = ListName.parse(c.req.query("list"));
+    if (db.unsaveToken(address.data, list)) db.logEvent("unsaved", address.data, { via: "web", list });
+    return c.json({ ok: true, lists: q.token(address.data)?.lists ?? [] });
+  });
+
+  app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
+
+  // The built React app (npm run build:web). Unknown paths get index.html: the app routes itself.
+  app.use("/assets/*", serveStatic({ root: DIST }));
+  app.use("/favicon.svg", serveStatic({ root: DIST }));
+  app.get("*", (c) => {
+    const index = `${DIST}/index.html`;
+    if (!existsSync(index)) return c.text("Frontend not built yet: run `npm run build:web` on the tower.", 503);
+    c.header("Cache-Control", "no-cache");
+    return c.html(readFileSync(index, "utf8"));
+  });
+
+  const server = serve({ fetch: app.fetch, port: env.WEB_PORT, hostname: "127.0.0.1" }, (info) => {
+    console.log(`[web] panel on http://127.0.0.1:${info.port} (reach it through Tailscale)`);
+  });
+
+  const shutdown = (signal: string): void => {
+    console.log(`[web] ${signal} received, shutting down`);
+    server.close();
+    q.close();
+    db.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
+}
+
+try {
+  main();
+} catch (err) {
+  console.error("[web] fatal error during startup:", err);
+  process.exit(1);
+}

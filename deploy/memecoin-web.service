@@ -1,0 +1,28 @@
+# Memecoin Analyzer web panel, a systemd *user* service apart from the bot (if the panel breaks,
+# the bot keeps running). Listens on 127.0.0.1:8787 only; reach it through Tailscale.
+# Install once (on the tower):
+#   npm run password                         # choose the panel password (only its hash is stored)
+#   systemctl --user link ~/memecoin-analyzer/deploy/memecoin-web.service
+#   systemctl --user enable --now memecoin-web
+#   tailscale serve --bg 8787                # https://torre.<tailnet>.ts.net, only your devices
+# After changing the pages: npm run build:web (no restart needed); after changing the server:
+#   systemctl --user restart memecoin-web
+
+[Unit]
+Description=Memecoin Analyzer web panel (Tailscale only)
+After=memecoin.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/memecoin-analyzer
+ExecStart=%h/.local/share/fnm/aliases/default/bin/node src/web/server.ts
+Environment=NODE_ENV=production
+Restart=always
+RestartSec=10
+# 78 = not configured yet (no password in .env): don't restart until it is.
+RestartPreventExitStatus=78
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

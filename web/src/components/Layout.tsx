@@ -1,0 +1,66 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Link } from "wouter";
+import { api, type Status } from "../api.ts";
+import { ago } from "../format.ts";
+import { Search } from "./Search.tsx";
+
+/** Bot health in one line: service running, PumpPortal connected, last migration seen. */
+function StatusLine() {
+  const [status, setStatus] = useState<Status | null>(null);
+  useEffect(() => {
+    const load = (): void => {
+      api.status().then(setStatus, (err: unknown) => console.error("[panel] status failed:", err));
+    };
+    load();
+    const timer = setInterval(load, 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  if (status === null) return null;
+
+  const running = status.bot === "active";
+  const connected = status.pumpportal !== "source_down";
+  const text = !running
+    ? "Bot detenido"
+    : status.paused
+      ? "En pausa (sin propuestas)"
+      : connected
+        ? `En marcha · última migración ${ago(status.lastMigrationAt)}`
+        : "En marcha · PumpPortal desconectado";
+  const color = running && connected ? (status.paused ? "bg-mute" : "bg-up") : "bg-down";
+  return (
+    <span className="flex items-center gap-2 text-sm text-mute">
+      <span aria-hidden="true" className={`size-2 rounded-full ${color}`} />
+      {text}
+    </span>
+  );
+}
+
+export function Layout({ children, onLogout }: { children: ReactNode; onLogout: () => void }) {
+  const logout = (): void => {
+    api.logout().then(onLogout, (err: unknown) => console.error("[panel] logout failed:", err));
+  };
+  return (
+    <div className="min-h-screen px-5 py-(--sec) sm:px-10">
+      <div className="mx-auto flex max-w-[1200px] flex-col gap-(--sec)">
+        <header className="flex flex-wrap items-center gap-x-8 gap-y-3">
+          <Link href="/" className="text-lg font-semibold no-underline">
+            Memecoin Analyzer
+          </Link>
+          <nav aria-label="Secciones" className="flex flex-wrap gap-x-5 gap-y-1">
+            <Link href="/" className={(active) => (active ? "font-medium underline underline-offset-4" : "text-mute no-underline")}>
+              Feed
+            </Link>
+          </nav>
+          <div className="flex flex-[1_1_240px] flex-wrap items-center justify-end gap-5">
+            <Search />
+            <StatusLine />
+            <button type="button" onClick={logout} className="min-h-11 cursor-pointer text-sm text-mute">
+              Salir
+            </button>
+          </div>
+        </header>
+        <main>{children}</main>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,60 @@
+// Spanish number and time formats for the panel. Times are always shown in Madrid time.
+
+const ZONE = "Europe/Madrid";
+
+export function price(p: number | null | undefined): string {
+  if (p === null || p === undefined || !Number.isFinite(p)) return "·";
+  if (p >= 1) return `${p.toLocaleString("es-ES", { maximumFractionDigits: 2, useGrouping: "always" })} $`;
+  return `${p.toLocaleString("es-ES", { maximumSignificantDigits: 3 })} $`;
+}
+
+export function usd(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "·";
+  return `${Math.round(n).toLocaleString("es-ES", { useGrouping: "always" })} $`;
+}
+
+export function int(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "·";
+  return Math.round(n).toLocaleString("es-ES", { useGrouping: "always" });
+}
+
+export function pct(n: number | null | undefined, signed = true): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "·";
+  const s = Math.abs(n).toLocaleString("es-ES", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+  if (!signed) return `${s} %`;
+  return `${n > 0 ? "+" : n < 0 ? "−" : ""}${s} %`;
+}
+
+export function time(iso: string | null | undefined): string {
+  if (iso === null || iso === undefined) return "·";
+  return new Date(iso).toLocaleTimeString("es-ES", { timeZone: ZONE, hour: "2-digit", minute: "2-digit" });
+}
+
+export function dateTime(iso: string | null | undefined): string {
+  if (iso === null || iso === undefined) return "·";
+  const d = new Date(iso);
+  const today = new Date().toLocaleDateString("es-ES", { timeZone: ZONE });
+  const day = d.toLocaleDateString("es-ES", { timeZone: ZONE });
+  if (day === today) return time(iso);
+  return d.toLocaleString("es-ES", { timeZone: ZONE, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+}
+
+export function ago(iso: string | null | undefined, now = Date.now()): string {
+  if (iso === null || iso === undefined) return "·";
+  const min = Math.round((now - Date.parse(iso)) / 60_000);
+  if (min < 1) return "ahora";
+  if (min < 60) return `hace ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return `hace ${h} h`;
+  return `hace ${Math.floor(h / 24)} días`;
+}
+
+/** Seconds to add to a UTC timestamp so the chart's axis reads Madrid time. */
+export function madridOffsetSeconds(unixSeconds: number): number {
+  const d = new Date(unixSeconds * 1000);
+  const local = new Date(d.toLocaleString("en-US", { timeZone: ZONE }));
+  const utc = new Date(d.toLocaleString("en-US", { timeZone: "UTC" }));
+  return Math.round((local.getTime() - utc.getTime()) / 1000);
+}
+
+export const shortAddress = (a: string): string => `${a.slice(0, 6)}…${a.slice(-8)}`;
