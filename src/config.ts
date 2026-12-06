@@ -9,6 +9,7 @@ const ConfigSchema = z.object({
   timezone: z.string().min(1),
   proposals: z.object({
     interval_minutes: z.number().int().min(5).max(24 * 60),
+    min_score: z.number().min(0).max(100),
   }),
   simulation: z.object({
     buy_usd: z.number().min(1).max(10),

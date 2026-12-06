@@ -4,6 +4,7 @@ import { es } from "./i18n/es.ts";
 import { analyzePending } from "./analysis/narrative.ts";
 import { rescoreWatching } from "./analysis/score.ts";
 import { screenPending } from "./analysis/security.ts";
+import { startProposals } from "./proposals.ts";
 import { createBot } from "./telegram/bot.ts";
 import { recheckDexPaid, startDetection } from "./watchlist.ts";
 
@@ -40,12 +41,14 @@ async function main(): Promise<void> {
     await analyzePending(config, db);
     rescoreWatching(config, db);
   });
+  const proposals = startProposals(config, db, t, (html) => bot.sendHtml(html));
 
   let stopping = false;
   const shutdown = async (signal: string): Promise<void> => {
     if (stopping) return;
     stopping = true;
     console.log(`[main] ${signal} received, shutting down`);
+    proposals.stop();
     detection.stop();
     await bot.stop();
     db.close();

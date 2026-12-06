@@ -6,6 +6,7 @@ timezone: Europe/Madrid
 
 proposals:
   interval_minutes: 30        # how often the best token is sent (e.g. 10, 30, 60)
+  min_score: 50               # below this nothing is sent for that block (50 = neutral)
 
 simulation:
   buy_usd: 5                  # simulated buy size, 1–10 USD

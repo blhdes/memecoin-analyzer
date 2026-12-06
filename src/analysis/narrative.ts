@@ -18,7 +18,7 @@ export const NarrativeSchema = z.object({
   claims_utility: z.boolean(),
   other_chain: z.boolean(),
   impersonation: z.boolean(),
-  red_flags_text: z.string(),
+  red_flags_es: z.string(),
   summary_es: z.string(),
 });
 
@@ -34,7 +34,7 @@ Fields:
 - claims_utility: true if it claims a real product, platform or infrastructure (a pure meme is false).
 - other_chain: true if the text says the project lives on another blockchain (BNB, Ethereum, Base...). It is a Solana token.
 - impersonation: true if it pretends to be an official token of a real company, person or project.
-- red_flags_text: short English list of anything suspicious, or "none".
+- red_flags_es: short list in Spanish (Spain) of anything suspicious, or "ninguna".
 - summary_es: one neutral sentence in Spanish (Spain), max 25 words.`;
 
 const FORMAT = z.toJSONSchema(NarrativeSchema);

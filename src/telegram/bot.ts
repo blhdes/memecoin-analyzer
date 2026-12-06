@@ -3,6 +3,7 @@ import { stringify } from "yaml";
 import type { Config } from "../config.ts";
 import type { Db, RecentToken } from "../db.ts";
 import type { Texts } from "../i18n/es.ts";
+import { escapeHtml, formatTop, formatUsd } from "./messages.ts";
 
 type BotDeps = {
   token: string;
@@ -21,16 +22,6 @@ function formatUptime(ms: number): string {
   if (days > 0) return `${days} d ${hours} h`;
   if (hours > 0) return `${hours} h ${minutes} min`;
   return `${minutes} min`;
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function formatUsd(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M $`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k $`;
-  return `${Math.round(n)} $`;
 }
 
 function tokenIcon(tk: RecentToken): string {
@@ -132,6 +123,13 @@ export function createBot({ token, chatId, config, db, t, startedAt }: BotDeps) 
     });
   });
 
+  bot.command("top", async (ctx) => {
+    await ctx.reply(formatTop(db.topScored(5), t), {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
+  });
+
   bot.catch(async (err) => {
     console.error(`[telegram] error handling update ${err.ctx.update.update_id}:`, err.error);
     await err.ctx.reply(t.error).catch((replyErr: unknown) => {
@@ -150,6 +148,18 @@ export function createBot({ token, chatId, config, db, t, startedAt }: BotDeps) 
         onStart: (info) => console.log(`[telegram] polling as @${info.username}`),
       });
       if (chatId !== undefined) await bot.api.sendMessage(chatId, t.started);
+    },
+    /** Sends an HTML message to the owner's chat; returns its message id. */
+    async sendHtml(html: string): Promise<number | undefined> {
+      if (chatId === undefined) {
+        console.warn("[telegram] no chat id yet, message not sent");
+        return undefined;
+      }
+      const message = await bot.api.sendMessage(chatId, html, {
+        parse_mode: "HTML",
+        link_preview_options: { is_disabled: true },
+      });
+      return message.message_id;
     },
     async stop(): Promise<void> {
       if (chatId !== undefined) {

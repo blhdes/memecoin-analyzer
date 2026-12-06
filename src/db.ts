@@ -63,6 +63,18 @@ CREATE TABLE IF NOT EXISTS market_context (
   notes_json     TEXT
 );
 
+-- Phase 5: one row per closed block that had scored candidates. candidates_json keeps the whole
+-- block (chosen + peers) for the control buys of Phase 6.
+CREATE TABLE IF NOT EXISTS proposals (
+  block_id         TEXT PRIMARY KEY,
+  token_address    TEXT REFERENCES tokens(address),
+  score            REAL,
+  skip_reason      TEXT,
+  candidates_json  TEXT NOT NULL,
+  sent_at          TEXT,
+  message_id       INTEGER
+);
+
 CREATE TABLE IF NOT EXISTS bot_state (
   key            TEXT PRIMARY KEY,
   value          TEXT NOT NULL
@@ -94,6 +106,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["tokens", "dex_paid_at", "TEXT"], // when the creator paid (DexScreener's payment time)
   ["tokens", "dex_paid_seen_at", "TEXT"], // when the bot noticed it
   ["analyses", "score_json", "TEXT"],
+  // Phase 5: proposals
+  ["tokens", "proposal_considered_at", "TEXT"], // last block this token took part in
 ];
 
 function addMissingColumns(db: DatabaseSync): void {
@@ -159,6 +173,28 @@ export type ScoringRow = {
   security_json: string;
   narrative_json: string;
   liquidity_usd: number | null;
+  volume_h1_usd: number | null;
+  buys_h1: number | null;
+  sells_h1: number | null;
+};
+
+export type BlockCandidate = { address: string; symbol: string | null; score: number };
+
+/** Everything a proposal message or /top needs about one scored token. */
+export type TokenView = {
+  address: string;
+  symbol: string | null;
+  name: string | null;
+  dex_url: string | null;
+  migrated_at: string | null;
+  dex_paid_at: string | null;
+  sent_at: string | null;
+  score: number;
+  score_json: string | null;
+  narrative_json: string;
+  security_json: string;
+  liquidity_usd: number | null;
+  market_cap_usd: number | null;
   volume_h1_usd: number | null;
   buys_h1: number | null;
   sells_h1: number | null;
@@ -259,6 +295,33 @@ export function openDb(path: string) {
      WHERE address != ? AND first_seen_at < ? AND first_seen_at >= ?
        AND (lower(symbol) = lower(?) OR lower(name) = lower(?))`,
   );
+
+  // A token takes part in a block when it became a candidate (new, traction, DEX paid) after the
+  // last block it was in, and it already has a score.
+  const eligibleForBlock = db.prepare(
+    `SELECT t.address, t.symbol, a.score FROM tokens t JOIN analyses a ON ${LATEST_SECURITY}
+     WHERE t.status = 'watching' AND t.sent_at IS NULL AND a.decision = 'passed' AND a.score IS NOT NULL
+       AND t.candidate_at IS NOT NULL
+       AND (t.proposal_considered_at IS NULL OR t.candidate_at > t.proposal_considered_at)
+     ORDER BY a.score DESC`,
+  );
+  const markConsidered = db.prepare("UPDATE tokens SET proposal_considered_at = ? WHERE address = ?");
+  const saveProposal = db.prepare(
+    `INSERT OR REPLACE INTO proposals (block_id, token_address, score, skip_reason, candidates_json)
+     VALUES (?, ?, ?, ?, ?)`,
+  );
+  const markTokenSent = db.prepare("UPDATE tokens SET sent_at = ? WHERE address = ?");
+  const markProposalSent = db.prepare("UPDATE proposals SET sent_at = ?, message_id = ? WHERE block_id = ?");
+  const VIEW = `SELECT t.address, t.symbol, t.name, t.dex_url, t.migrated_at, t.dex_paid_at, t.sent_at,
+            a.score, a.score_json, a.narrative_json, a.security_json,
+            s.liquidity_usd, s.market_cap_usd, s.volume_h1_usd, s.buys_h1, s.sells_h1
+     FROM tokens t
+     JOIN analyses a ON ${LATEST_SECURITY}
+     LEFT JOIN price_snapshots s ON s.token_address = t.address
+       AND s.taken_at = (SELECT MAX(taken_at) FROM price_snapshots WHERE token_address = t.address)
+     WHERE a.score IS NOT NULL AND a.narrative_json IS NOT NULL`;
+  const tokenView = db.prepare(`${VIEW} AND t.address = ?`);
+  const topScored = db.prepare(`${VIEW} AND t.status = 'watching' ORDER BY a.score DESC LIMIT ?`);
 
   const getState = db.prepare("SELECT value FROM bot_state WHERE key = ?");
   const setState = db.prepare(
@@ -368,6 +431,30 @@ export function openDb(path: string) {
       const weekBefore = new Date(Date.parse(firstSeenAt) - 7 * 24 * 3600_000).toISOString();
       const row = copyOf.get(address, firstSeenAt, weekBefore, symbol ?? "", name ?? "") as { n: number };
       return row.n > 0;
+    },
+    eligibleForBlock(): BlockCandidate[] {
+      return eligibleForBlock.all() as BlockCandidate[];
+    },
+    markConsidered(addresses: string[], at: Date): void {
+      for (const address of addresses) markConsidered.run(at.toISOString(), address);
+    },
+    saveProposal(
+      blockId: string,
+      chosen: BlockCandidate | undefined,
+      skipReason: string | undefined,
+      candidates: BlockCandidate[],
+    ): void {
+      saveProposal.run(blockId, chosen?.address ?? null, chosen?.score ?? null, skipReason ?? null, JSON.stringify(candidates));
+    },
+    markSent(address: string, blockId: string, at: Date, messageId: number | undefined): void {
+      markTokenSent.run(at.toISOString(), address);
+      markProposalSent.run(at.toISOString(), messageId ?? null, blockId);
+    },
+    tokenView(address: string): TokenView | undefined {
+      return tokenView.get(address) as TokenView | undefined;
+    },
+    topScored(limit: number): TokenView[] {
+      return topScored.all(limit) as TokenView[];
     },
     recentTokens(limit: number, onlyWatching: boolean): RecentToken[] {
       return recent.all(onlyWatching ? 1 : 0, limit) as RecentToken[];
