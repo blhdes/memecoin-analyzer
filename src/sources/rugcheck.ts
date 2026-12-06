@@ -11,10 +11,14 @@ const HolderSchema = z.object({
   insider: z.boolean().optional(),
 });
 
+// For some old tokens (USDC, WBTC…) RugCheck gives the authority as a whole account object instead
+// of an address. Either way an authority exists, so the object becomes a placeholder string.
+const Authority = z.union([z.string(), z.null(), z.record(z.string(), z.unknown()).transform(() => "account")]);
+
 const ReportSchema = z.object({
   mint: z.string(),
-  mintAuthority: z.string().nullable(),
-  freezeAuthority: z.string().nullable(),
+  mintAuthority: Authority,
+  freezeAuthority: Authority,
   // RugCheck reports the authorities in two places; the top level can be null while `token` has them.
   token: z.object({ mintAuthority: z.string().nullable(), freezeAuthority: z.string().nullable() }).nullish(),
   rugged: z.boolean(),
