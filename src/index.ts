@@ -2,6 +2,7 @@ import { loadConfig, loadEnv } from "./config.ts";
 import { openDb } from "./db.ts";
 import { es } from "./i18n/es.ts";
 import { createBot } from "./telegram/bot.ts";
+import { startDetection } from "./watchlist.ts";
 
 // Paper trading only: this program never holds keys or sends transactions.
 
@@ -24,11 +25,17 @@ async function main(): Promise<void> {
     console.log("[main] setup mode: send any message to the bot to get your chat id");
   }
 
+  // Detection keeps running while paused: /pausa only stops proposals (Phase 5).
+  const detection = startDetection(config, db, (candidates) => {
+    console.log(`[main] candidates: ${candidates.map((c) => `${c.symbol} (${c.reason})`).join(", ")}`);
+  });
+
   let stopping = false;
   const shutdown = async (signal: string): Promise<void> => {
     if (stopping) return;
     stopping = true;
     console.log(`[main] ${signal} received, shutting down`);
+    detection.stop();
     await bot.stop();
     db.close();
     process.exit(0);

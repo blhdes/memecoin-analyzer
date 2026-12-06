@@ -7,6 +7,7 @@ export const es = {
     pausa: "Pausar las propuestas",
     reanudar: "Reanudar las propuestas",
     config: "Ver la configuración",
+    ultimos: "Últimos tokens detectados",
   },
   started: "🟢 Bot arrancado.",
   stopping: "🔴 Bot detenido.",
@@ -20,6 +21,8 @@ export const es = {
     running: boolean;
     uptime: string;
     tokens: number;
+    watching: number;
+    last24h: number;
     analyses: number;
     simBuys: number;
     llm: string;
@@ -29,7 +32,8 @@ export const es = {
       `Encendido desde hace ${s.uptime}`,
       `LLM: ${s.llm}`,
       ``,
-      `Tokens vistos: ${s.tokens}`,
+      `Tokens vistos: ${s.tokens} (${s.last24h} en 24 h)`,
+      `Vigilando: ${s.watching}`,
       `Análisis: ${s.analyses}`,
       `Compras simuladas: ${s.simBuys}`,
     ].join("\n"),
@@ -38,6 +42,14 @@ export const es = {
   llmDown: "❌ Ollama no responde",
   configTitle: "<b>Configuración</b> (config.yaml)",
   error: "Algo ha fallado. Mira los logs de la torre.",
+  recentTitle: (watching: number, last24h: number) =>
+    `<b>Últimos tokens</b> · vigilando ${watching} · ${last24h} migraciones en 24 h`,
+  recentEmpty: "Aún no se ha detectado ningún token.",
+  recentLegend: "⭐ candidato · 👀 vigilando · ⏳ sin datos aún · 💀 vaciado · ⌛ caducado",
+  minutesAgo: (min: number) => (min < 60 ? `hace ${min} min` : `hace ${Math.floor(min / 60)} h`),
+  liq: "liq",
+  vol1h: "vol 1h",
+  mcap: "mcap",
 };
 
 export type Texts = typeof es;

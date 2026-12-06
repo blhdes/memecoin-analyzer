@@ -11,8 +11,14 @@ simulation:
   buy_usd: 5                  # simulated buy size, 1–10 USD
   control_buys_per_block: 2   # random non-chosen tokens bought as a control (0–5)
 
+detection:
+  first_check_minutes: 5      # wait after a migration before the first market check
+  check_minutes: 5            # how often every watched token is re-checked
+  dead_liquidity_usd: 500     # below this the pool is considered drained: stop watching
+
 watchlist:
   window_hours: 24            # how long seen tokens keep being watched
+  traction_growth: 0.5        # "waking up" = 1h volume +50 % and more buys than last check
 
 tracking:
   snapshot_minutes: 10        # price snapshot interval for the first hours

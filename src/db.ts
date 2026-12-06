@@ -65,6 +65,63 @@ CREATE TABLE IF NOT EXISTS bot_state (
 );
 `;
 
+// Columns added after Phase 1. Listed here (not in SCHEMA) so existing databases get them too.
+const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
+  // Phase 2: detection + watchlist
+  ["tokens", "migration_signature", "TEXT"],
+  ["tokens", "status", "TEXT NOT NULL DEFAULT 'watching'"], // watching | dead | expired
+  ["tokens", "status_reason", "TEXT"],
+  ["tokens", "last_checked_at", "TEXT"],
+  ["tokens", "candidate_reason", "TEXT"], // new | traction (latest time it became a candidate)
+  ["tokens", "candidate_at", "TEXT"],
+  ["price_snapshots", "market_cap_usd", "REAL"],
+  ["price_snapshots", "volume_m5_usd", "REAL"],
+  ["price_snapshots", "volume_h24_usd", "REAL"],
+  ["price_snapshots", "buys_m5", "INTEGER"],
+  ["price_snapshots", "sells_m5", "INTEGER"],
+  ["price_snapshots", "buys_h1", "INTEGER"],
+  ["price_snapshots", "sells_h1", "INTEGER"],
+];
+
+function addMissingColumns(db: DatabaseSync): void {
+  for (const [table, column, definition] of ADDED_COLUMNS) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+    if (columns.some((c) => c.name === column)) continue;
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    console.log(`[db] added column ${table}.${column}`);
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_tokens_status ON tokens(status, first_seen_at)");
+}
+
+export type TokenStatus = "watching" | "dead" | "expired";
+
+export type SnapshotInput = {
+  priceUsd: number;
+  liquidityUsd: number;
+  marketCapUsd: number | undefined;
+  volumeM5: number;
+  volumeH1: number;
+  volumeH24: number;
+  buysM5: number;
+  sellsM5: number;
+  buysH1: number;
+  sellsH1: number;
+};
+
+export type LastSnapshot = { liquidity_usd: number; volume_h1_usd: number; buys_h1: number };
+
+export type RecentToken = {
+  address: string;
+  symbol: string | null;
+  dex_url: string | null;
+  first_seen_at: string;
+  status: TokenStatus;
+  candidate_reason: string | null;
+  liquidity_usd: number | null;
+  volume_h1_usd: number | null;
+  market_cap_usd: number | null;
+};
+
 export type Db = ReturnType<typeof openDb>;
 
 export function openDb(path: string) {
@@ -73,6 +130,42 @@ export function openDb(path: string) {
   // WAL lets the future web panel read while the bot writes (improvement 13).
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(SCHEMA);
+  addMissingColumns(db);
+
+  const insertMigration = db.prepare(
+    `INSERT OR IGNORE INTO tokens (address, migrated_at, first_seen_at, migration_signature, status)
+     VALUES (?, ?, ?, ?, 'watching')`,
+  );
+  const expire = db.prepare(
+    `UPDATE tokens SET status = 'expired', status_reason = 'window' WHERE status = 'watching' AND first_seen_at < ?`,
+  );
+  const due = db.prepare(
+    `SELECT address, migrated_at FROM tokens WHERE status = 'watching' AND migrated_at <= ? ORDER BY migrated_at`,
+  );
+  const lastSnapshot = db.prepare(
+    `SELECT liquidity_usd, volume_h1_usd, buys_h1 FROM price_snapshots
+     WHERE token_address = ? ORDER BY taken_at DESC LIMIT 1`,
+  );
+  const insertSnapshot = db.prepare(
+    `INSERT OR REPLACE INTO price_snapshots
+       (token_address, taken_at, price_usd, liquidity_usd, market_cap_usd, volume_m5_usd, volume_h1_usd,
+        volume_h24_usd, buys_m5, sells_m5, buys_h1, sells_h1)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const updateMeta = db.prepare(
+    `UPDATE tokens SET symbol = ?, name = ?, pair_address = ?, dex_url = ?, last_checked_at = ? WHERE address = ?`,
+  );
+  const setStatus = db.prepare("UPDATE tokens SET status = ?, status_reason = ? WHERE address = ?");
+  const markCandidate = db.prepare("UPDATE tokens SET candidate_reason = ?, candidate_at = ? WHERE address = ?");
+  const recent = db.prepare(
+    `SELECT t.address, t.symbol, t.dex_url, t.first_seen_at, t.status, t.candidate_reason,
+            s.liquidity_usd, s.volume_h1_usd, s.market_cap_usd
+     FROM tokens t
+     LEFT JOIN price_snapshots s ON s.token_address = t.address
+       AND s.taken_at = (SELECT MAX(taken_at) FROM price_snapshots WHERE token_address = t.address)
+     WHERE t.status = 'watching' OR ? = 0
+     ORDER BY t.first_seen_at DESC LIMIT ?`,
+  );
 
   const getState = db.prepare("SELECT value FROM bot_state WHERE key = ?");
   const setState = db.prepare(
@@ -88,10 +181,56 @@ export function openDb(path: string) {
     setPaused(paused: boolean): void {
       setState.run("paused", paused ? "1" : "0");
     },
-    counts(): { tokens: number; analyses: number; simBuys: number } {
-      const count = (table: string): number =>
-        (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
-      return { tokens: count("tokens"), analyses: count("analyses"), simBuys: count("sim_buys") };
+    counts(): { tokens: number; watching: number; last24h: number; analyses: number; simBuys: number } {
+      const count = (sql: string, ...params: string[]): number =>
+        (db.prepare(sql).get(...params) as { n: number }).n;
+      const dayAgo = new Date(Date.now() - 24 * 3600_000).toISOString();
+      return {
+        tokens: count("SELECT COUNT(*) AS n FROM tokens"),
+        watching: count("SELECT COUNT(*) AS n FROM tokens WHERE status = 'watching'"),
+        last24h: count("SELECT COUNT(*) AS n FROM tokens WHERE first_seen_at >= ?", dayAgo),
+        analyses: count("SELECT COUNT(*) AS n FROM analyses"),
+        simBuys: count("SELECT COUNT(*) AS n FROM sim_buys"),
+      };
+    },
+    /** Returns false if the token was already stored (no duplicates). */
+    insertMigration(address: string, signature: string, at: Date): boolean {
+      const iso = at.toISOString();
+      return insertMigration.run(address, iso, iso, signature).changes > 0;
+    },
+    expireWatchlist(seenBefore: Date): number {
+      return Number(expire.run(seenBefore.toISOString()).changes);
+    },
+    /** Watched tokens that migrated before `migratedBefore` (so DexScreener had time to index them). */
+    dueForCheck(migratedBefore: Date): { address: string; migrated_at: string }[] {
+      return due.all(migratedBefore.toISOString()) as { address: string; migrated_at: string }[];
+    },
+    lastSnapshot(address: string): LastSnapshot | undefined {
+      return lastSnapshot.get(address) as LastSnapshot | undefined;
+    },
+    saveCheck(
+      address: string,
+      meta: { symbol: string; name: string; pairAddress: string; url: string },
+      snapshot: SnapshotInput | undefined,
+      at: Date,
+    ): void {
+      const iso = at.toISOString();
+      updateMeta.run(meta.symbol, meta.name, meta.pairAddress, meta.url, iso, address);
+      if (snapshot === undefined) return;
+      const s = snapshot;
+      insertSnapshot.run(
+        address, iso, s.priceUsd, s.liquidityUsd, s.marketCapUsd ?? null, s.volumeM5, s.volumeH1,
+        s.volumeH24, s.buysM5, s.sellsM5, s.buysH1, s.sellsH1,
+      );
+    },
+    setStatus(address: string, status: TokenStatus, reason: string): void {
+      setStatus.run(status, reason, address);
+    },
+    markCandidate(address: string, reason: "new" | "traction", at: Date): void {
+      markCandidate.run(reason, at.toISOString(), address);
+    },
+    recentTokens(limit: number, onlyWatching: boolean): RecentToken[] {
+      return recent.all(onlyWatching ? 1 : 0, limit) as RecentToken[];
     },
     close(): void {
       db.close();

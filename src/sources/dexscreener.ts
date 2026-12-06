@@ -1,0 +1,107 @@
+import { z } from "zod";
+
+// Market data from DexScreener. Limit for this endpoint: 300 requests/min, up to 30 tokens each.
+const BASE = "https://api.dexscreener.com/tokens/v1/solana/";
+const BATCH_SIZE = 30;
+const GAP_MS = 300; // between batches: at most ~200 requests/min, well under the limit
+const RETRY_AFTER_429_MS = 10_000;
+
+const Txns = z.object({ buys: z.number(), sells: z.number() });
+
+const PairSchema = z.object({
+  dexId: z.string(),
+  url: z.string(),
+  pairAddress: z.string(),
+  baseToken: z.object({ address: z.string(), name: z.string(), symbol: z.string() }),
+  priceUsd: z.string().optional(),
+  liquidity: z.object({ usd: z.number().optional() }).optional(),
+  marketCap: z.number().optional(),
+  volume: z.object({ m5: z.number(), h1: z.number(), h24: z.number() }).partial().optional(),
+  txns: z.object({ m5: Txns, h1: Txns }).partial().optional(),
+  pairCreatedAt: z.number().optional(),
+});
+
+type Pair = z.infer<typeof PairSchema>;
+
+export type Market = {
+  symbol: string;
+  name: string;
+  pairAddress: string;
+  dexId: string;
+  url: string;
+  priceUsd: number | undefined;
+  liquidityUsd: number;
+  marketCapUsd: number | undefined;
+  volumeM5: number;
+  volumeH1: number;
+  volumeH24: number;
+  buysM5: number;
+  sellsM5: number;
+  buysH1: number;
+  sellsH1: number;
+};
+
+function toMarket(pair: Pair): Market {
+  const price = pair.priceUsd === undefined ? undefined : Number(pair.priceUsd);
+  return {
+    symbol: pair.baseToken.symbol,
+    name: pair.baseToken.name,
+    pairAddress: pair.pairAddress,
+    dexId: pair.dexId,
+    url: pair.url,
+    priceUsd: price !== undefined && Number.isFinite(price) ? price : undefined,
+    liquidityUsd: pair.liquidity?.usd ?? 0,
+    marketCapUsd: pair.marketCap,
+    volumeM5: pair.volume?.m5 ?? 0,
+    volumeH1: pair.volume?.h1 ?? 0,
+    volumeH24: pair.volume?.h24 ?? 0,
+    buysM5: pair.txns?.m5?.buys ?? 0,
+    sellsM5: pair.txns?.m5?.sells ?? 0,
+    buysH1: pair.txns?.h1?.buys ?? 0,
+    sellsH1: pair.txns?.h1?.sells ?? 0,
+  };
+}
+
+async function fetchBatch(mints: string[], isRetry = false): Promise<unknown[]> {
+  const res = await fetch(BASE + mints.join(","), { signal: AbortSignal.timeout(15_000) });
+  if (res.status === 429 && !isRetry) {
+    console.warn("[dexscreener] rate limited (429), waiting 10 s");
+    await new Promise((r) => setTimeout(r, RETRY_AFTER_429_MS));
+    return fetchBatch(mints, true);
+  }
+  if (!res.ok) throw new Error(`DexScreener answered ${res.status} for ${mints.length} tokens`);
+  const body: unknown = await res.json();
+  if (!Array.isArray(body)) throw new Error("DexScreener answer is not a list");
+  return body;
+}
+
+// Returns one market per token that DexScreener knows. Tokens it doesn't know yet are absent.
+// A token can have several pools: prefer PumpSwap (where migrations land), else the deepest one.
+export async function fetchMarkets(mints: string[]): Promise<Map<string, Market>> {
+  const best = new Map<string, Pair>();
+  for (let i = 0; i < mints.length; i += BATCH_SIZE) {
+    const batch = mints.slice(i, i + BATCH_SIZE);
+    if (i > 0) await new Promise((r) => setTimeout(r, GAP_MS));
+    const wanted = new Set(batch);
+    for (const item of await fetchBatch(batch)) {
+      const parsed = PairSchema.safeParse(item);
+      if (!parsed.success) {
+        console.warn("[dexscreener] skipped a pair with unexpected shape:", z.prettifyError(parsed.error));
+        continue;
+      }
+      const pair = parsed.data;
+      const mint = pair.baseToken.address;
+      if (!wanted.has(mint)) continue;
+      const current = best.get(mint);
+      if (current === undefined || isBetter(pair, current)) best.set(mint, pair);
+    }
+  }
+  return new Map([...best].map(([mint, pair]) => [mint, toMarket(pair)]));
+}
+
+function isBetter(a: Pair, b: Pair): boolean {
+  const aSwap = a.dexId === "pumpswap";
+  const bSwap = b.dexId === "pumpswap";
+  if (aSwap !== bSwap) return aSwap;
+  return (a.liquidity?.usd ?? 0) > (b.liquidity?.usd ?? 0);
+}

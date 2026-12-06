@@ -1,0 +1,94 @@
+import type { Config } from "./config.ts";
+import type { Db, LastSnapshot } from "./db.ts";
+import type { Market } from "./sources/dexscreener.ts";
+import { fetchMarkets } from "./sources/dexscreener.ts";
+import { connectMigrations } from "./sources/migrations.ts";
+
+// Phase 2: detection. Every migration is stored once; then, every few minutes, all watched
+// tokens get a market snapshot. Liquidity is the cheap first filter: drained pools die here,
+// before the expensive phases (security, LLM) ever see them.
+
+const NO_PAIR_GIVE_UP_MS = 30 * 60_000; // DexScreener still doesn't list it after 30 min
+
+export type Candidate = { address: string; symbol: string; reason: "new" | "traction"; market: Market };
+
+/** Traction = the last hour's volume grew by `growth` (0.5 = +50 %) and there are more buys. */
+export function hasTraction(prev: LastSnapshot, now: Market, growth: number): boolean {
+  if (now.buysH1 <= prev.buys_h1) return false;
+  if (prev.volume_h1_usd <= 0) return now.volumeH1 > 0;
+  return now.volumeH1 >= prev.volume_h1_usd * (1 + growth);
+}
+
+export function startDetection(config: Config, db: Db, onCandidates: (c: Candidate[]) => void) {
+  const d = config.detection;
+  let checking = false;
+
+  const feed = connectMigrations((m) => {
+    if (db.insertMigration(m.mint, m.signature, m.at)) {
+      console.log(`[detection] migration ${m.mint}`);
+    }
+  });
+
+  async function check(): Promise<void> {
+    if (checking) return; // the previous check is still running
+    checking = true;
+    try {
+      const now = new Date();
+      const expired = db.expireWatchlist(new Date(now.getTime() - config.watchlist.window_hours * 3600_000));
+      const due = db.dueForCheck(new Date(now.getTime() - d.first_check_minutes * 60_000));
+      if (due.length === 0) return;
+
+      const markets = await fetchMarkets(due.map((t) => t.address));
+      const candidates: Candidate[] = [];
+      let dead = 0;
+
+      for (const token of due) {
+        const market = markets.get(token.address);
+        if (market === undefined) {
+          if (now.getTime() - Date.parse(token.migrated_at) > NO_PAIR_GIVE_UP_MS) {
+            db.setStatus(token.address, "dead", "no_pair");
+            dead++;
+          }
+          continue;
+        }
+
+        const prev = db.lastSnapshot(token.address);
+        const snapshot = market.priceUsd === undefined ? undefined : { ...market, priceUsd: market.priceUsd };
+        db.saveCheck(token.address, market, snapshot, now);
+
+        if (market.liquidityUsd < d.dead_liquidity_usd) {
+          db.setStatus(token.address, "dead", "drained");
+          dead++;
+          continue;
+        }
+        if (market.liquidityUsd < config.filters.min_liquidity_usd) continue;
+
+        const reason =
+          prev === undefined ? "new" : hasTraction(prev, market, config.watchlist.traction_growth) ? "traction" : undefined;
+        if (reason === undefined) continue;
+        db.markCandidate(token.address, reason, now);
+        candidates.push({ address: token.address, symbol: market.symbol, reason, market });
+      }
+
+      console.log(
+        `[detection] checked ${due.length} (on DexScreener ${markets.size}), dead ${dead}, ` +
+          `expired ${expired}, candidates ${candidates.length}`,
+      );
+      if (candidates.length > 0) onCandidates(candidates);
+    } catch (err) {
+      console.error("[detection] market check failed, will retry next round:", err);
+    } finally {
+      checking = false;
+    }
+  }
+
+  const timer = setInterval(() => void check(), d.check_minutes * 60_000);
+  void check();
+
+  return {
+    stop(): void {
+      clearInterval(timer);
+      feed.stop();
+    },
+  };
+}

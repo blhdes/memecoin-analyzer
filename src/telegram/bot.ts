@@ -1,7 +1,7 @@
 import { Bot } from "grammy";
 import { stringify } from "yaml";
 import type { Config } from "../config.ts";
-import type { Db } from "../db.ts";
+import type { Db, RecentToken } from "../db.ts";
 import type { Texts } from "../i18n/es.ts";
 
 type BotDeps = {
@@ -21,6 +21,34 @@ function formatUptime(ms: number): string {
   if (days > 0) return `${days} d ${hours} h`;
   if (hours > 0) return `${hours} h ${minutes} min`;
   return `${minutes} min`;
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function formatUsd(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M $`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k $`;
+  return `${Math.round(n)} $`;
+}
+
+function tokenIcon(tk: RecentToken): string {
+  if (tk.status === "dead") return "💀";
+  if (tk.status === "expired") return "⌛";
+  if (tk.liquidity_usd === null) return "⏳";
+  return tk.candidate_reason !== null ? "⭐" : "👀";
+}
+
+function formatToken(tk: RecentToken, t: Texts): string {
+  const name = escapeHtml(tk.symbol ?? `${tk.address.slice(0, 6)}…`);
+  const label = tk.dex_url !== null ? `<a href="${escapeHtml(tk.dex_url)}">${name}</a>` : name;
+  const parts = [`${tokenIcon(tk)} ${label}`];
+  if (tk.liquidity_usd !== null) parts.push(`${t.liq} ${formatUsd(tk.liquidity_usd)}`);
+  if (tk.volume_h1_usd !== null && tk.volume_h1_usd > 0) parts.push(`${t.vol1h} ${formatUsd(tk.volume_h1_usd)}`);
+  if (tk.market_cap_usd !== null) parts.push(`${t.mcap} ${formatUsd(tk.market_cap_usd)}`);
+  parts.push(t.minutesAgo(Math.floor((Date.now() - Date.parse(tk.first_seen_at)) / 60_000)));
+  return parts.join(" · ");
 }
 
 async function checkLlm(config: Config, t: Texts): Promise<string> {
@@ -84,6 +112,18 @@ export function createBot({ token, chatId, config, db, t, startedAt }: BotDeps) 
 
   bot.command("config", async (ctx) => {
     await ctx.reply(`${t.configTitle}\n<pre>${stringify(config)}</pre>`, { parse_mode: "HTML" });
+  });
+
+  // /ultimos → watched tokens; /ultimos todos → also the drained and expired ones.
+  bot.command("ultimos", async (ctx) => {
+    const all = ctx.match.trim().toLowerCase() === "todos";
+    const tokens = db.recentTokens(10, !all);
+    const { watching, last24h } = db.counts();
+    const body = tokens.length === 0 ? t.recentEmpty : tokens.map((tk) => formatToken(tk, t)).join("\n");
+    await ctx.reply(`${t.recentTitle(watching, last24h)}\n\n${body}\n\n<i>${t.recentLegend}</i>`, {
+      parse_mode: "HTML",
+      link_preview_options: { is_disabled: true },
+    });
   });
 
   bot.catch(async (err) => {

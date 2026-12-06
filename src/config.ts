@@ -14,8 +14,14 @@ const ConfigSchema = z.object({
     buy_usd: z.number().min(1).max(10),
     control_buys_per_block: z.number().int().min(0).max(5),
   }),
+  detection: z.object({
+    first_check_minutes: z.number().int().min(1).max(60),
+    check_minutes: z.number().int().min(1).max(60),
+    dead_liquidity_usd: z.number().min(0),
+  }),
   watchlist: z.object({
     window_hours: z.number().int().min(1).max(168),
+    traction_growth: z.number().min(0).max(10),
   }),
   tracking: z.object({
     snapshot_minutes: z.number().int().min(1).max(60),
