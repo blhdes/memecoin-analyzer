@@ -4,7 +4,7 @@ import { z } from "zod";
 
 const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be HH:MM (24h)");
 
-const ConfigSchema = z.object({
+export const ConfigSchema = z.object({
   language: z.enum(["es", "en"]),
   timezone: z.string().min(1),
   proposals: z.object({

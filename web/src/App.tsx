@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { Route, Switch } from "wouter";
 import { api, LoginRequired } from "./api.ts";
 import { Layout } from "./components/Layout.tsx";
+import { Analysis } from "./pages/Analysis.tsx";
 import { Blocks } from "./pages/Blocks.tsx";
 import { Buys } from "./pages/Buys.tsx";
 import { Feed } from "./pages/Feed.tsx";
 import { Login } from "./pages/Login.tsx";
 import { Saved } from "./pages/Saved.tsx";
+import { Settings } from "./pages/Settings.tsx";
 import { Status } from "./pages/Status.tsx";
 import { Ticker } from "./pages/Ticker.tsx";
 
@@ -39,6 +41,8 @@ export function App() {
         <Route path="/compras" component={Buys} />
         <Route path="/propuestas" component={Blocks} />
         <Route path="/guardados" component={Saved} />
+        <Route path="/analisis" component={Analysis} />
+        <Route path="/ajustes" component={Settings} />
         <Route path="/estado" component={Status} />
         <Route path="/t/:address">{(params) => <Ticker address={params.address} />}</Route>
         <Route>

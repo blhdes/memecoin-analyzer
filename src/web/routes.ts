@@ -1,11 +1,13 @@
 import type { Hono } from "hono";
 import { z } from "zod";
 import type { Config } from "../config.ts";
+import { createAnalysis, FunnelPeriod, WhatIfPeriod } from "./analysis.ts";
 import type { Db } from "../db.ts";
 import { BlocksFilters, createBlocks } from "./blocks.ts";
 import { BuysFilters, createBuys } from "./buys.ts";
 import type { openQueries } from "./queries.ts";
 import { createSaved, GENERAL, type ListError } from "./saved.ts";
+import type { Settings } from "./settings.ts";
 import { createStatus } from "./status.ts";
 
 // Delivery 2 of the panel: Compras, Propuestas, Guardados (named lists) and Estado.
@@ -21,17 +23,13 @@ const LIST_ERRORS: Record<ListError, { status: 400 | 404 | 409; text: string }> 
   general: { status: 400, text: "La lista general no se puede renombrar ni borrar." },
 };
 
-export function registerDelivery2(app: Hono, deps: { config: Config; db: Db; q: ReturnType<typeof openQueries> }): void {
-  const { config, db, q } = deps;
-  const buys = createBuys(db.raw, config.entry.fee_pct);
+export function registerDelivery2(app: Hono, deps: { getConfig: () => Config; db: Db; q: ReturnType<typeof openQueries> }): void {
+  const { getConfig, db, q } = deps;
+  const config = getConfig(); // only for what can't change from the panel (the database path)
+  const buys = createBuys(db.raw, () => getConfig().entry.fee_pct);
   const blocks = createBlocks(db.raw);
   const saved = createSaved(db.raw);
-  const status = createStatus(db.raw, {
-    dbPath: config.database.path,
-    llmHost: config.llm.host,
-    llmModel: config.llm.model,
-    keepAliveMinutes: config.llm.keep_alive_minutes,
-  });
+  const status = createStatus(db.raw, { dbPath: config.database.path, getConfig });
   const listsOf = (address: string): string[] => q.token(address)?.lists ?? [];
 
   app.get("/api/buys", (c) => c.json(buys.list(BuysFilters.parse(c.req.query()))));
@@ -104,5 +102,28 @@ export function registerDelivery2(app: Hono, deps: { config: Config; db: Db; q: 
       db.logEvent("saved", address.data, { via: "web", list: moveTo, from: list });
     }
     return c.json({ ok: true, lists: listsOf(address.data) });
+  });
+}
+
+const ChangeSchema = z.object({
+  changes: z.array(z.object({ path: z.string().min(1).max(80), value: z.union([z.number(), z.string(), z.array(z.string())]) })).min(1).max(100),
+  restart: z.boolean(),
+});
+
+export function registerDelivery3(app: Hono, deps: { settings: Settings; db: Db }): void {
+  const { settings, db } = deps;
+  const analysis = createAnalysis(db.raw, db, settings.get);
+
+  app.get("/api/funnel/hours", (c) => c.json(analysis.funnel(FunnelPeriod.parse(c.req.query("period")))));
+  app.get("/api/comparisons", (c) => c.json(analysis.comparisons()));
+  app.get("/api/whatif", (c) => c.json(analysis.whatIf(WhatIfPeriod.parse(c.req.query("period")))));
+
+  app.get("/api/settings", (c) => c.json({ values: settings.get(), fields: settings.fields() }));
+  app.put("/api/settings", async (c) => {
+    const body = ChangeSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) return c.json({ error: "Cambios no válidos." }, 400);
+    const result = await settings.save(body.data.changes, body.data.restart);
+    if (!result.ok) return c.json({ error: result.error }, 400);
+    return c.json(result);
   });
 }

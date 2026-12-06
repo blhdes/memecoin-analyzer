@@ -1,3 +1,5 @@
+import type { ScoreInput } from "../../src/analysis/scoreFormula.ts";
+
 // Calls to the panel's own server. Everything is same-origin, with the session cookie.
 
 export class LoginRequired extends Error {
@@ -276,6 +278,43 @@ export type FullStatus = {
   recent: { at: string; type: string; source: string | null; detail: string | null; minutes: number | null }[];
 };
 
+// Delivery 3: Análisis and Ajustes.
+export type FunnelStage = "migrations" | "drained" | "candidates" | "passed" | "rejected" | "proposals" | "buys";
+export type FunnelHours = { bucketHours: number; buckets: ({ start: string } & Record<FunnelStage, number>)[] };
+export type GroupStats = {
+  n: number;
+  medianPeakPct?: number;
+  reached50Pct?: number;
+  reached100Pct?: number;
+  meanHorizonPnlPct?: number;
+  medianMinutesToPeak?: number;
+};
+export type Comparisons = {
+  algorithm: { chosen: GroupStats; secondThird: GroupStats; randomPeer: GroupStats; rest: GroupStats };
+  rule: { atProposal: GroupStats; withRule: GroupStats; notBoughtByRule: GroupStats; bought: number; closed: number };
+  minScore: { chosen: GroupStats; bestOfSkippedBlocks: GroupStats };
+  whales: { exited: GroupStats; stayed: GroupStats };
+};
+export type WhatIfCandidate = {
+  address: string;
+  symbol: string | null;
+  image: boolean;
+  storedScore: number;
+  input: ScoreInput;
+  perf: { peakPct: number | null; horizonPnlPct: number | null; reached50: boolean; matured: boolean } | null;
+};
+export type WhatIfBlock = { blockId: string; sent: string | null; skipReason: string | null; candidates: WhatIfCandidate[] };
+export type SettingField = {
+  path: string;
+  type: "number" | "integer" | "string" | "time" | "enum-list";
+  min: number | null;
+  max: number | null;
+  options: string[] | null;
+  locked: boolean;
+};
+export type ConfigValues = Record<string, Record<string, unknown> | unknown>;
+export type SaveResult = { ok: true; changed: { path: string; from: unknown; to: unknown }[]; restarted: boolean };
+
 const query = (params: Record<string, string>): string => new URLSearchParams(params).toString();
 const listPath = (name: string): string => `/api/lists/${encodeURIComponent(name)}`;
 
@@ -310,4 +349,10 @@ export const api = {
   renameList: (from: string, to: string) => call<{ ok: true }>(listPath(from), { method: "PATCH", body: JSON.stringify({ name: to }) }),
   deleteList: (name: string) => call<{ ok: true; removed: number }>(listPath(name), { method: "DELETE" }),
   statusFull: () => call<FullStatus>("/api/status/full"),
+  funnelHours: (period: "24h" | "48h" | "7d") => call<FunnelHours>(`/api/funnel/hours?${query({ period })}`),
+  comparisons: () => call<{ horizonHours: number; comparisons: Comparisons }>("/api/comparisons"),
+  whatIf: (period: Period) => call<{ horizonHours: number; blocks: WhatIfBlock[] }>(`/api/whatif?${query({ period })}`),
+  settings: () => call<{ values: ConfigValues; fields: SettingField[] }>("/api/settings"),
+  saveSettings: (changes: { path: string; value: number | string | string[] }[], restart: boolean) =>
+    call<SaveResult>("/api/settings", { method: "PUT", body: JSON.stringify({ changes, restart }) }),
 };

@@ -72,11 +72,12 @@ function median(values: number[]): number | null {
   return sorted.length % 2 === 1 ? (sorted[mid] ?? null) : ((sorted[mid - 1] ?? 0) + (sorted[mid] ?? 0)) / 2;
 }
 
-export function createBuys(db: DatabaseSync, feePct: number) {
+export function createBuys(db: DatabaseSync, getFeePct: () => number) {
   const pointsOf = db.prepare("SELECT taken_at, price_usd FROM price_snapshots WHERE token_address = ? ORDER BY taken_at");
 
   return {
     list(f: BuysFilters, now = Date.now()): { items: BuyItem[]; summary: BuysSummary } {
+      const feePct = getFeePct();
       const where: string[] = [];
       const args: SQLInputValue[] = [];
       const since = PERIOD_MS[f.period];

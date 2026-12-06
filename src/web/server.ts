@@ -15,7 +15,8 @@ import { createAuth } from "./auth.ts";
 import { fetchCandles, TIMEFRAMES, type Timeframe } from "./candles.ts";
 import { createImages } from "./images.ts";
 import { FEED_FILTERS, openQueries, type FeedFilter } from "./queries.ts";
-import { Address, registerDelivery2 } from "./routes.ts";
+import { Address, registerDelivery2, registerDelivery3 } from "./routes.ts";
+import { createSettings } from "./settings.ts";
 
 // Phase 8: the personal web panel. A separate service from the bot: if the panel breaks, the bot
 // keeps running. Listens on 127.0.0.1 only; Tailscale (`tailscale serve`) is the only way in,
@@ -81,7 +82,12 @@ function main(): void {
   const auth = createAuth(env.WEB_PASSWORD_HASH);
   const images = createImages(join(dirname(config.database.path), "images"), db, (address) => q.imageSource(address));
   // The thresholds the ticker page compares each value against (read-only here).
-  const rules = { security: config.security, entry: config.entry, score: config.score, minScore: config.proposals.min_score };
+  // config.yaml can be edited from the panel (Ajustes): always read the current one through this.
+  const settings = createSettings(config.database.path);
+  const rules = (): Record<string, unknown> => {
+    const c = settings.get();
+    return { security: c.security, entry: c.entry, score: c.score, minScore: c.proposals.min_score };
+  };
 
   const app = new Hono();
 
@@ -170,12 +176,12 @@ function main(): void {
   });
 
   app.get("/api/today", (c) =>
-    c.json({ since: madridMidnight().toISOString(), funnel: db.funnel(madridMidnight()), minScore: config.proposals.min_score }),
+    c.json({ since: madridMidnight().toISOString(), funnel: db.funnel(madridMidnight()), minScore: settings.get().proposals.min_score }),
   );
 
   app.get("/api/watching", (c) => c.json({ items: q.watching() }));
 
-  app.get("/api/rules", (c) => c.json(rules));
+  app.get("/api/rules", (c) => c.json(rules()));
 
   app.get("/api/status", async (c) => c.json({ ...q.status(), bot: await botServiceState() }));
 
@@ -190,7 +196,7 @@ function main(): void {
     if (!address.success) return c.json({ error: "address" }, 400);
     const detail = q.token(address.data);
     if (detail === undefined) return c.json({ error: "unknown" }, 404);
-    return c.json({ ...detail, rules });
+    return c.json({ ...detail, rules: rules() });
   });
 
   // The token's image, downloaded and shrunk by the server (see images.ts).
@@ -229,7 +235,9 @@ function main(): void {
   });
 
   // Compras, Propuestas, Guardados (saving and lists included) and Estado.
-  registerDelivery2(app, { config, db, q });
+  registerDelivery2(app, { getConfig: settings.get, db, q });
+  // Análisis and Ajustes (config editor + "¿Y si…?").
+  registerDelivery3(app, { settings, db });
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 

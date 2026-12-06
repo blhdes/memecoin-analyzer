@@ -19,16 +19,12 @@ function StatusLine() {
 
   const running = status.bot === "active";
   const connected = status.pumpportal !== "source_down";
-  const text = !running
-    ? "Bot detenido"
-    : status.paused
-      ? "En pausa (sin propuestas)"
-      : connected
-        ? `En marcha · última migración ${ago(status.lastMigrationAt)}`
-        : "En marcha · PumpPortal desconectado";
+  // Short, so the header fits on one line; the details are on the Estado page.
+  const text = !running ? "Bot detenido" : status.paused ? "En pausa" : connected ? "En marcha" : "PumpPortal desconectado";
+  const detail = `Última migración ${ago(status.lastMigrationAt)}`;
   const color = running && connected ? (status.paused ? "bg-mute" : "bg-up") : "bg-down";
   return (
-    <Link href="/estado" className="flex min-h-11 items-center gap-2 text-sm text-mute no-underline hover:text-ink">
+    <Link href="/estado" title={detail} className="flex min-h-11 items-center gap-2 text-sm text-mute no-underline hover:text-ink">
       <span aria-hidden="true" className={`size-2 rounded-full ${color}`} />
       {text}
     </Link>
@@ -40,6 +36,8 @@ const NAV = [
   { href: "/compras", label: "Compras" },
   { href: "/propuestas", label: "Propuestas" },
   { href: "/guardados", label: "Guardados" },
+  { href: "/analisis", label: "Análisis" },
+  { href: "/ajustes", label: "Ajustes" },
   { href: "/estado", label: "Estado" },
 ];
 

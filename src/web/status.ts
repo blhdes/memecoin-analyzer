@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { freemem, loadavg, totalmem, uptime } from "node:os";
 import { dirname } from "node:path";
 import { z } from "zod";
+import type { Config } from "../config.ts";
 
 // The "Estado" page: is everything working? The bot's service, each data source (judged from what
 // the bot logged and from its latest data), the local AI in Ollama and the GPU. Cached 10 s.
@@ -145,7 +146,7 @@ async function ollama(host: string): Promise<{ reachable: boolean; version: stri
   }
 }
 
-export function createStatus(db: DatabaseSync, opts: { dbPath: string; llmHost: string; llmModel: string; keepAliveMinutes: number }) {
+export function createStatus(db: DatabaseSync, opts: { dbPath: string; getConfig: () => Config }) {
   let cached: { at: number; value: FullStatus } | undefined;
 
   const one = (sql: string, ...args: string[]): string | null => {
@@ -208,7 +209,8 @@ export function createStatus(db: DatabaseSync, opts: { dbPath: string; llmHost: 
     async get(): Promise<FullStatus> {
       const now = Date.now();
       if (cached !== undefined && now - cached.at < CACHE_MS) return cached.value;
-      const [bot, g, o] = await Promise.all([botService(), gpu(), ollama(opts.llmHost)]);
+      const llm = opts.getConfig().llm;
+      const [bot, g, o] = await Promise.all([botService(), gpu(), ollama(llm.host)]);
       const disk = statfsSync(dirname(opts.dbPath));
       const { recent, reconnects24h } = incidents(
         db
@@ -236,7 +238,7 @@ export function createStatus(db: DatabaseSync, opts: { dbPath: string; llmHost: 
           lastBriefing: one("SELECT value AS v FROM bot_state WHERE key = 'briefing_last_day'"),
         },
         sources: srcs,
-        ollama: { ...o, model: opts.llmModel, keepAliveMinutes: opts.keepAliveMinutes },
+        ollama: { ...o, model: llm.model, keepAliveMinutes: llm.keep_alive_minutes },
         gpu: g,
         system: {
           uptimeH: Math.round(uptime() / 3600),
