@@ -70,11 +70,13 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
       const now = new Date();
       const expired = db.expireWatchlist(new Date(now.getTime() - config.watchlist.window_hours * 3600_000));
       const due = db.dueForCheck(new Date(now.getTime() - d.first_check_minutes * 60_000));
-      // Out of the watchlist but still needed (Phase 6): waiting for entry, or bought in the last
-      // `intensive_hours` (improvement 2: frequent prices to measure peaks and drawdowns).
+      // Out of the watchlist but still needed (Phase 6): waiting for entry, bought in the last
+      // `intensive_hours` (improvement 2: frequent prices to measure peaks and drawdowns), or a wait
+      // recent enough that a way to buy could still be holding (longest wait + longest hold).
       const tracked = db.trackedForSnapshots(
         new Date(now.getTime() - config.tracking.snapshot_minutes * 60_000 + 30_000),
         new Date(now.getTime() - config.tracking.intensive_hours * 3600_000),
+        new Date(now.getTime() - (config.entry.max_wait_hours + config.strategies.max_hold_hours + 1) * 3600_000),
       );
       if (due.length + tracked.length === 0) {
         await onRound([]);

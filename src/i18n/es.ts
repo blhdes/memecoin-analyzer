@@ -145,6 +145,18 @@ export const es = {
     `${label} (n=${n}): máx mediano ${peak} · llegó a +50 %: ${r50} · a +100 %: ${r100} · al final ${horizon}`,
   statsEmpty: (label: string) => `${label}: sin datos aún`,
   fewData: "pocos datos",
+  stratTitle: (size: number, tp: number, sl: number, hours: number) =>
+    `<b>Formas de comprar</b> (mismos tokens, ${size} $ cada compra; salida: +${tp} %, −${sl} % o a las ${hours} h; media tras comisiones)`,
+  strategyName: (id: "at_proposal" | "limit" | "rebound" | "lateral", limitPct: number): string =>
+    ({ at_proposal: "Al proponer", limit: `Límite −${limitPct} %`, rebound: "Rebote", lateral: "Lateral (regla actual)" })[id],
+  stratLine: (label: string, bought: number, decided: number, closed: number, tp: number, sl: number, time: number,
+    mean: string, win: string, pnl: string) =>
+    `${label}: compró ${bought} de ${decided} · ${closed} cerradas (${tp} ganando, ${sl} cortadas, ${time} por tiempo): ` +
+    `media ${mean}, ganan ${win}, ${pnl}`,
+  stratOpen: (open: number, pnl: string) => `${open} abiertas (${pnl} si vendiera ahora)`,
+  stratNoBuys: (label: string, decided: number) =>
+    decided === 0 ? `${label}: sin datos aún` : `${label}: no compró ninguno de ${decided}`,
+  stratNoneClosed: (label: string, bought: number, decided: number) => `${label}: compró ${bought} de ${decided}, ninguna cerrada aún`,
   boughtOf: (bought: number, closed: number) => `compró ${bought} de ${closed} esperas cerradas`,
   briefingMarket: (sol: string, change: string, migrations: number) =>
     `<b>Mercado</b>\nSOL ${sol} $ (${change} en 24 h) · ${migrations} migraciones en 24 h`,

@@ -2,7 +2,8 @@ import type { Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import type { Texts } from "./i18n/es.ts";
 import type { GroupStats } from "./sim/metrics.ts";
-import { computeComparisons } from "./sim/metrics.ts";
+import { computeComparisons, computeStrategies, strategyParams } from "./sim/metrics.ts";
+import { STRATEGY_IDS, type StrategyStats } from "./sim/strategies.ts";
 import type { PricePoint } from "./sim/tracker.ts";
 import { performance } from "./sim/tracker.ts";
 import { fetchMarkets, fetchSolPrice } from "./sources/dexscreener.ts";
@@ -35,6 +36,17 @@ function statsLine(label: string, s: GroupStats, t: Texts): string {
   return s.n < 30 ? `${line} · ${t.fewData}` : line;
 }
 
+const usd = (v: number): string => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(2)} $`;
+
+function strategyLine(label: string, s: StrategyStats, t: Texts): string {
+  if (s.bought === 0) return t.stratNoBuys(label, s.watches);
+  const open = s.open > 0 ? t.stratOpen(s.open, usd(s.openPnlUsd)) : "";
+  if (s.closed === 0) return [t.stratNoneClosed(label, s.bought, s.watches), open].filter(Boolean).join(" · ");
+  const line = t.stratLine(label, s.bought, s.watches, s.closed, s.takeProfit, s.stopLoss, s.timeExit,
+    formatPct(s.meanReturnPct), share(s.winRatePct), usd(s.pnlUsd));
+  return [line, open, s.closed < 30 ? t.fewData : ""].filter(Boolean).join(" · ");
+}
+
 function pointsFor(db: Db, addresses: string[]): Map<string, PricePoint[]> {
   return new Map([...new Set(addresses)].map((a) => [a, db.pricePoints(a)]));
 }
@@ -63,6 +75,17 @@ export async function buildBriefing(config: Config, db: Db, t: Texts, startedAt:
       t.briefingBuys(f, chosen.length, invested, value, formatPct(invested > 0 ? (value / invested - 1) * 100 : undefined),
         name(ranked[0]), name(ranked.at(-1))),
     );
+  }
+
+  if (sections.has("strategies")) {
+    const rows = db.watchRows();
+    const snaps = new Map([...new Set(rows.map((r) => r.token_address))].map((a) => [a, db.entrySnapshots(a)]));
+    const s = computeStrategies(rows, snaps, now.getTime(), strategyParams(config));
+    const p = config.strategies;
+    out.push([
+      t.stratTitle(config.simulation.buy_usd, p.take_profit_pct, p.stop_loss_pct, p.max_hold_hours),
+      ...STRATEGY_IDS.map((id) => strategyLine(t.strategyName(id, p.limit_drop_pct), s[id], t)),
+    ].join("\n"));
   }
 
   if (sections.has("comparisons")) {

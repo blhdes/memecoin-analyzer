@@ -6,6 +6,7 @@ import type { Texts } from "../i18n/es.ts";
 import { health } from "../health.ts";
 import { fetchRugReport } from "../sources/rugcheck.ts";
 import { formatSimBuy } from "../telegram/messages.ts";
+import { simulatedFill } from "./strategies.ts";
 
 // Phase 6: simulated buys. Paper trading only: nothing here touches a wallet or sends a transaction.
 // The chosen token and its control peers wait for the same entry rule ("buy before the pump"):
@@ -66,12 +67,6 @@ export function holdersWhoSold(before: TopHolder[], after: TopHolder[], maxSellP
     .filter((h) => h.pct >= 1) // ignore dust positions
     .filter((h) => ((h.pct - (now.get(h.owner) ?? 0)) / h.pct) * 100 > maxSellPct)
     .map((h) => h.owner);
-}
-
-/** Simulated fill: market price + fee + price impact of our size on a constant-product pool. */
-export function simulatedFill(price: number, liquidityUsd: number, sizeUsd: number, feePct: number) {
-  const impactPct = liquidityUsd > 0 ? (sizeUsd / (liquidityUsd / 2)) * 100 : 100;
-  return { price: price * (1 + (feePct + impactPct) / 100), impactPct };
 }
 
 const MIN = 60_000;

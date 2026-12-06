@@ -8,6 +8,11 @@ export const SECTIONS: SectionText[] = [
   { id: "score", title: "Puntuación", intro: "Puntuación final de 0 a 100 = base + estos puntos. Positivo suma, negativo resta." },
   { id: "security", title: "Seguridad", intro: "Descarte directo: por encima de estos límites el token se rechaza y deja de vigilarse." },
   { id: "entry", title: "Regla de entrada", intro: "Comprar antes del pump: todas las condiciones a la vez." },
+  {
+    id: "strategies",
+    title: "Formas de comprar",
+    intro: "Se simulan a la vez sobre los mismos tokens, con el mismo importe y comisión, y se juzgan con la misma salida. «Lateral» es la regla de entrada. Se recalculan con los precios guardados: cambiar un valor cambia también los resultados pasados.",
+  },
   { id: "simulation", title: "Compras simuladas" },
   { id: "filters", title: "Filtros de candidato" },
   { id: "detection", title: "Detección" },
@@ -56,6 +61,12 @@ export const TEXT: Record<string, { label: string; help?: string; unit?: string 
   "entry.max_holder_sell_pct": { label: "Venta máxima de una ballena", unit: "%", help: "Un holder del top 10 que venda más que esto bloquea la compra." },
   "entry.fee_pct": { label: "Comisión simulada", unit: "%", help: "Jupiter + pool. El impacto de precio se suma aparte." },
 
+  "strategies.limit_drop_pct": { label: "Límite: por debajo del precio al proponer", unit: "%", help: "Orden límite, válida durante la espera máxima de la regla de entrada." },
+  "strategies.rebound_min_drop_pct": { label: "Rebote: caída mínima", unit: "%", help: "Desde el máximo tras la propuesta. Luego compra en la primera subida de 5 min con más compras que ventas." },
+  "strategies.take_profit_pct": { label: "Salida: vender al ganar", unit: "%", help: "Orden fija: se vende justo a ese nivel." },
+  "strategies.stop_loss_pct": { label: "Salida: cortar al perder", unit: "%", help: "Se mira cada 5 min: si cae de golpe, se vende más abajo." },
+  "strategies.max_hold_hours": { label: "Salida: vender pasadas", unit: "h", help: "Si no llegó a ninguno de los dos niveles." },
+
   "simulation.buy_usd": { label: "Tamaño de cada compra", unit: "$" },
   "simulation.max_buys_per_block": { label: "Compras simuladas por bloque", help: "Cada candidato del bloque, con su puesto, hasta este número." },
 
@@ -91,6 +102,7 @@ export const TEXT: Record<string, { label: string; help?: string; unit?: string 
 export const SECTION_OPTIONS: Record<string, string> = {
   funnel: "Embudo",
   buys: "Compras",
+  strategies: "Formas de comprar",
   comparisons: "Comparaciones",
   market: "Mercado",
   health: "Latido",

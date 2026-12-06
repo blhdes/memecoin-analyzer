@@ -1,3 +1,6 @@
+import type { Config } from "../config.ts";
+import type { Snap, StrategyId, StrategyParams, StrategyStats, WatchInput } from "./strategies.ts";
+import { compareStrategies } from "./strategies.ts";
 import type { Performance, PricePoint } from "./tracker.ts";
 import { performance } from "./tracker.ts";
 
@@ -24,6 +27,7 @@ export type WatchRow = {
   status: "waiting" | "bought" | "no_entry";
   whales_exited_pp: number | null;
   bought_at: string | null;
+  market_price: number | null;
   entry_price: number | null;
   size_usd: number | null;
 };
@@ -116,4 +120,41 @@ export function computeComparisons(
       stayed: groupStats(collect(whalesKnown.filter((r) => (r.whales_exited_pp ?? 0) <= 0), withRule)),
     },
   };
+}
+
+// The parallel ways to buy (src/sim/strategies.ts), fed from the same rows as the comparisons.
+
+export function strategyParams(config: Config): StrategyParams {
+  return {
+    ...config.strategies,
+    max_wait_hours: config.entry.max_wait_hours,
+    fee_pct: config.entry.fee_pct,
+    size_usd: config.simulation.buy_usd,
+  };
+}
+
+export function toWatchInput(r: WatchRow): WatchInput {
+  return {
+    kind: r.kind,
+    startedAt: Date.parse(r.started_at),
+    startPrice: r.start_price_usd,
+    lateral:
+      r.bought_at === null || r.entry_price === null
+        ? null
+        : { at: Date.parse(r.bought_at), marketPrice: r.market_price, entryPrice: r.entry_price, sizeUsd: r.size_usd ?? 0 },
+    lateralClosed: r.status !== "waiting",
+  };
+}
+
+export function computeStrategies(
+  rows: WatchRow[],
+  snapsByToken: Map<string, Snap[]>,
+  now: number,
+  params: StrategyParams,
+  onlyChosen = false,
+): Record<StrategyId, StrategyStats> {
+  const watches = rows
+    .filter((r) => !onlyChosen || r.kind === "chosen")
+    .map((r) => ({ input: toWatchInput(r), snaps: snapsByToken.get(r.token_address) ?? [] }));
+  return compareStrategies(watches, now, params);
 }

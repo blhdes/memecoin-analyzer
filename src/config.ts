@@ -30,6 +30,13 @@ export const ConfigSchema = z.object({
     max_holder_sell_pct: z.number().min(0).max(100),
     fee_pct: z.number().min(0).max(10),
   }),
+  strategies: z.object({
+    limit_drop_pct: z.number().min(1).max(90),
+    rebound_min_drop_pct: z.number().min(5).max(95),
+    take_profit_pct: z.number().min(5).max(1000),
+    stop_loss_pct: z.number().min(5).max(95),
+    max_hold_hours: z.number().min(1).max(168),
+  }),
   watchlist: z.object({
     window_hours: z.number().int().min(1).max(168),
     traction_growth: z.number().min(0).max(10),
@@ -41,7 +48,7 @@ export const ConfigSchema = z.object({
   briefing: z.object({
     time: hhmm,
     horizon_hours: z.number().int().min(1).max(168),
-    sections: z.array(z.enum(["funnel", "buys", "comparisons", "market", "health"])).min(1),
+    sections: z.array(z.enum(["funnel", "buys", "strategies", "comparisons", "market", "health"])).min(1),
   }),
   security: z.object({
     max_top_holder_pct: z.number().min(0).max(100),

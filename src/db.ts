@@ -487,12 +487,13 @@ export function openDb(path: string) {
     `INSERT INTO sim_buys (token_address, block_id, kind, rank, bought_at, entry_price, size_usd, watch_id, market_price, fee_pct, impact_pct)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
-  // Tokens out of the watchlist that still need prices: waiting for entry, or bought recently.
+  // Tokens out of the watchlist that still need prices: waiting for entry, a wait started recently
+  // (the parallel ways to buy and their exits are measured on every wait), or bought recently.
   const tracked = db.prepare(
     `SELECT t.address, t.migrated_at FROM tokens t
      WHERE t.status != 'watching'
        AND (t.last_checked_at IS NULL OR t.last_checked_at <= ?)
-       AND (EXISTS (SELECT 1 FROM entry_watch w WHERE w.token_address = t.address AND w.status = 'waiting')
+       AND (EXISTS (SELECT 1 FROM entry_watch w WHERE w.token_address = t.address AND (w.status = 'waiting' OR w.started_at >= ?))
          OR EXISTS (SELECT 1 FROM sim_buys b WHERE b.token_address = t.address AND b.bought_at >= ?))`,
   );
 
@@ -523,7 +524,7 @@ export function openDb(path: string) {
   );
   const watchRows = db.prepare(
     `SELECT w.token_address, w.block_id, w.kind, w.rank, w.started_at, w.start_price_usd, w.status,
-            w.whales_exited_pp, b.bought_at, b.entry_price, b.size_usd
+            w.whales_exited_pp, b.bought_at, b.market_price, b.entry_price, b.size_usd
      FROM entry_watch w LEFT JOIN sim_buys b ON b.watch_id = w.id`,
   );
   const pricePoints = db.prepare(
@@ -740,9 +741,12 @@ export function openDb(path: string) {
         b.watchId, b.marketPrice, b.feePct, b.impactPct,
       );
     },
-    /** Out-of-watchlist tokens due for a price snapshot (waiting for entry, or bought < `boughtAfter`). */
-    trackedForSnapshots(checkedBefore: Date, boughtAfter: Date): { address: string; migrated_at: string }[] {
-      return tracked.all(checkedBefore.toISOString(), boughtAfter.toISOString()) as { address: string; migrated_at: string }[];
+    /** Out-of-watchlist tokens due for a price snapshot (waiting, wait started after `watchedAfter`, or bought after `boughtAfter`). */
+    trackedForSnapshots(checkedBefore: Date, boughtAfter: Date, watchedAfter: Date): { address: string; migrated_at: string }[] {
+      return tracked.all(checkedBefore.toISOString(), watchedAfter.toISOString(), boughtAfter.toISOString()) as {
+        address: string;
+        migrated_at: string;
+      }[];
     },
     knowsToken(address: string): boolean {
       return tokenExists.get(address) !== undefined;
