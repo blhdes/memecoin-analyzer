@@ -1,0 +1,69 @@
+import { existsSync, readFileSync } from "node:fs";
+import { parse } from "yaml";
+import { z } from "zod";
+
+const hhmm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "must be HH:MM (24h)");
+
+const ConfigSchema = z.object({
+  language: z.enum(["es", "en"]),
+  timezone: z.string().min(1),
+  proposals: z.object({
+    interval_minutes: z.number().int().min(5).max(24 * 60),
+  }),
+  simulation: z.object({
+    buy_usd: z.number().min(1).max(10),
+    control_buys_per_block: z.number().int().min(0).max(5),
+  }),
+  watchlist: z.object({
+    window_hours: z.number().int().min(1).max(168),
+  }),
+  tracking: z.object({
+    snapshot_minutes: z.number().int().min(1).max(60),
+    intensive_hours: z.number().int().min(1).max(168),
+  }),
+  briefing: z.object({
+    time: hhmm,
+  }),
+  filters: z.object({
+    min_liquidity_usd: z.number().min(0),
+    max_age_hours: z.number().int().min(1),
+  }),
+  llm: z.object({
+    host: z.url(),
+    model: z.string().min(1),
+  }),
+  database: z.object({
+    path: z.string().min(1),
+  }),
+});
+
+const EnvSchema = z.object({
+  TELEGRAM_BOT_TOKEN: z.string().regex(/^\d+:[\w-]+$/, "looks wrong, copy it again from @BotFather"),
+  // Empty on first run: the bot then only answers with the sender's chat id.
+  TELEGRAM_CHAT_ID: z
+    .string()
+    .optional()
+    .transform((v) => (v ? Number(v) : undefined))
+    .pipe(z.number().int().optional()),
+});
+
+export type Config = z.infer<typeof ConfigSchema>;
+export type Env = z.infer<typeof EnvSchema>;
+
+export function loadConfig(path = "config.yaml"): Config {
+  if (!existsSync(path)) throw new Error(`Config file not found: ${path}`);
+  const result = ConfigSchema.safeParse(parse(readFileSync(path, "utf8")));
+  if (!result.success) {
+    throw new Error(`Invalid ${path}:\n${z.prettifyError(result.error)}`);
+  }
+  return result.data;
+}
+
+export function loadEnv(path = ".env"): Env {
+  if (existsSync(path)) process.loadEnvFile(path);
+  const result = EnvSchema.safeParse(process.env);
+  if (!result.success) {
+    throw new Error(`Invalid environment (${path}):\n${z.prettifyError(result.error)}`);
+  }
+  return result.data;
+}

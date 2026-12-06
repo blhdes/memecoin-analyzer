@@ -1,0 +1,33 @@
+# Memecoin Analyzer config. Validated at startup: a typo stops the bot with a clear error.
+# Times are stored in UTC internally; messages use `timezone`.
+
+language: es
+timezone: Europe/Madrid
+
+proposals:
+  interval_minutes: 30        # how often the best token is sent (e.g. 10, 30, 60)
+
+simulation:
+  buy_usd: 5                  # simulated buy size, 1–10 USD
+  control_buys_per_block: 2   # random non-chosen tokens bought as a control (0–5)
+
+watchlist:
+  window_hours: 24            # how long seen tokens keep being watched
+
+tracking:
+  snapshot_minutes: 10        # price snapshot interval for the first hours
+  intensive_hours: 48         # how long snapshots stay frequent
+
+briefing:
+  time: "09:00"               # daily briefing, local time (HH:MM)
+
+filters:
+  min_liquidity_usd: 10000
+  max_age_hours: 24
+
+llm:
+  host: http://127.0.0.1:11434
+  model: qwen3.5:9b
+
+database:
+  path: data/analyzer.db
