@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { SecurityResult } from "./analysis/security.ts";
 
 // All timestamps are UTC ISO strings. Every candidate is stored, not only the chosen ones
 // (improvement 7): it is the raw material for tuning weights and later backtesting.
@@ -69,7 +70,7 @@ CREATE TABLE IF NOT EXISTS bot_state (
 const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   // Phase 2: detection + watchlist
   ["tokens", "migration_signature", "TEXT"],
-  ["tokens", "status", "TEXT NOT NULL DEFAULT 'watching'"], // watching | dead | expired
+  ["tokens", "status", "TEXT NOT NULL DEFAULT 'watching'"], // watching | dead | expired | rejected
   ["tokens", "status_reason", "TEXT"],
   ["tokens", "last_checked_at", "TEXT"],
   ["tokens", "candidate_reason", "TEXT"], // new | traction (latest time it became a candidate)
@@ -93,7 +94,7 @@ function addMissingColumns(db: DatabaseSync): void {
   db.exec("CREATE INDEX IF NOT EXISTS idx_tokens_status ON tokens(status, first_seen_at)");
 }
 
-export type TokenStatus = "watching" | "dead" | "expired";
+export type TokenStatus = "watching" | "dead" | "expired" | "rejected";
 
 export type SnapshotInput = {
   priceUsd: number;
@@ -116,7 +117,9 @@ export type RecentToken = {
   dex_url: string | null;
   first_seen_at: string;
   status: TokenStatus;
+  status_reason: string | null;
   candidate_reason: string | null;
+  security: "passed" | "rejected" | null;
   liquidity_usd: number | null;
   volume_h1_usd: number | null;
   market_cap_usd: number | null;
@@ -157,8 +160,20 @@ export function openDb(path: string) {
   );
   const setStatus = db.prepare("UPDATE tokens SET status = ?, status_reason = ? WHERE address = ?");
   const markCandidate = db.prepare("UPDATE tokens SET candidate_reason = ?, candidate_at = ? WHERE address = ?");
+  const pendingSecurity = db.prepare(
+    `SELECT t.address, t.symbol FROM tokens t
+     WHERE t.status = 'watching' AND t.candidate_reason IS NOT NULL
+       AND NOT EXISTS (SELECT 1 FROM analyses a WHERE a.token_address = t.address AND a.security_json IS NOT NULL)
+     ORDER BY t.candidate_at`,
+  );
+  const insertSecurity = db.prepare(
+    `INSERT INTO analyses (token_address, block_id, analyzed_at, stage_reached, security_json, decision, reason)
+     VALUES (?, ?, ?, 'security', ?, ?, ?)`,
+  );
   const recent = db.prepare(
-    `SELECT t.address, t.symbol, t.dex_url, t.first_seen_at, t.status, t.candidate_reason,
+    `SELECT t.address, t.symbol, t.dex_url, t.first_seen_at, t.status, t.status_reason, t.candidate_reason,
+            (SELECT a.decision FROM analyses a WHERE a.token_address = t.address AND a.security_json IS NOT NULL
+             ORDER BY a.analyzed_at DESC LIMIT 1) AS security,
             s.liquidity_usd, s.volume_h1_usd, s.market_cap_usd
      FROM tokens t
      LEFT JOIN price_snapshots s ON s.token_address = t.address
@@ -228,6 +243,20 @@ export function openDb(path: string) {
     },
     markCandidate(address: string, reason: "new" | "traction", at: Date): void {
       markCandidate.run(reason, at.toISOString(), address);
+    },
+    /** Candidates still waiting for their (single) security check. */
+    pendingSecurity(): { address: string; symbol: string | null }[] {
+      return pendingSecurity.all() as { address: string; symbol: string | null }[];
+    },
+    saveSecurity(address: string, blockId: string, at: Date, result: SecurityResult): void {
+      insertSecurity.run(
+        address,
+        blockId,
+        at.toISOString(),
+        JSON.stringify(result),
+        result.passed ? "passed" : "rejected",
+        result.reasons.length > 0 ? result.reasons.join(",") : null,
+      );
     },
     recentTokens(limit: number, onlyWatching: boolean): RecentToken[] {
       return recent.all(onlyWatching ? 1 : 0, limit) as RecentToken[];

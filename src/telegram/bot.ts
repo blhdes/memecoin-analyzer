@@ -34,9 +34,11 @@ function formatUsd(n: number): string {
 }
 
 function tokenIcon(tk: RecentToken): string {
+  if (tk.status === "rejected") return "⛔";
   if (tk.status === "dead") return "💀";
   if (tk.status === "expired") return "⌛";
   if (tk.liquidity_usd === null) return "⏳";
+  if (tk.security === "passed") return "🛡";
   return tk.candidate_reason !== null ? "⭐" : "👀";
 }
 
@@ -44,6 +46,9 @@ function formatToken(tk: RecentToken, t: Texts): string {
   const name = escapeHtml(tk.symbol ?? `${tk.address.slice(0, 6)}…`);
   const label = tk.dex_url !== null ? `<a href="${escapeHtml(tk.dex_url)}">${name}</a>` : name;
   const parts = [`${tokenIcon(tk)} ${label}`];
+  if (tk.status === "rejected" && tk.status_reason !== null) {
+    parts.push(tk.status_reason.split(",").map((r) => t.rejectReasons[r] ?? r).join(", "));
+  }
   if (tk.liquidity_usd !== null) parts.push(`${t.liq} ${formatUsd(tk.liquidity_usd)}`);
   if (tk.volume_h1_usd !== null && tk.volume_h1_usd > 0) parts.push(`${t.vol1h} ${formatUsd(tk.volume_h1_usd)}`);
   if (tk.market_cap_usd !== null) parts.push(`${t.mcap} ${formatUsd(tk.market_cap_usd)}`);

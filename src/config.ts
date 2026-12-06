@@ -30,6 +30,11 @@ const ConfigSchema = z.object({
   briefing: z.object({
     time: hhmm,
   }),
+  security: z.object({
+    max_top_holder_pct: z.number().min(0).max(100),
+    max_top10_pct: z.number().min(0).max(100),
+    min_lp_locked_pct: z.number().min(0).max(100),
+  }),
   filters: z.object({
     min_liquidity_usd: z.number().min(0),
     max_age_hours: z.number().int().min(1),

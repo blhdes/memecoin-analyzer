@@ -19,7 +19,9 @@ export function hasTraction(prev: LastSnapshot, now: Market, growth: number): bo
   return now.volumeH1 >= prev.volume_h1_usd * (1 + growth);
 }
 
-export function startDetection(config: Config, db: Db, onCandidates: (c: Candidate[]) => void) {
+// `onRound` runs after every check, also when there are no new candidates, so later stages can
+// retry work that failed earlier (e.g. an API that was down).
+export function startDetection(config: Config, db: Db, onRound: (c: Candidate[]) => Promise<void>) {
   const d = config.detection;
   let checking = false;
 
@@ -36,7 +38,10 @@ export function startDetection(config: Config, db: Db, onCandidates: (c: Candida
       const now = new Date();
       const expired = db.expireWatchlist(new Date(now.getTime() - config.watchlist.window_hours * 3600_000));
       const due = db.dueForCheck(new Date(now.getTime() - d.first_check_minutes * 60_000));
-      if (due.length === 0) return;
+      if (due.length === 0) {
+        await onRound([]);
+        return;
+      }
 
       const markets = await fetchMarkets(due.map((t) => t.address));
       const candidates: Candidate[] = [];
@@ -74,7 +79,7 @@ export function startDetection(config: Config, db: Db, onCandidates: (c: Candida
         `[detection] checked ${due.length} (on DexScreener ${markets.size}), dead ${dead}, ` +
           `expired ${expired}, candidates ${candidates.length}`,
       );
-      if (candidates.length > 0) onCandidates(candidates);
+      await onRound(candidates);
     } catch (err) {
       console.error("[detection] market check failed, will retry next round:", err);
     } finally {

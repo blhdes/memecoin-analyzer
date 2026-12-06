@@ -45,7 +45,16 @@ export const es = {
   recentTitle: (watching: number, last24h: number) =>
     `<b>Últimos tokens</b> · vigilando ${watching} · ${last24h} migraciones en 24 h`,
   recentEmpty: "Aún no se ha detectado ningún token.",
-  recentLegend: "⭐ candidato · 👀 vigilando · ⏳ sin datos aún · 💀 vaciado · ⌛ caducado",
+  recentLegend: "🛡 pasó seguridad · ⭐ candidato · 👀 vigilando · ⏳ sin datos aún · ⛔ rechazado · 💀 vaciado · ⌛ caducado",
+  rejectReasons: {
+    rugged: "marcado como rug",
+    mint_authority: "puede crear más tokens",
+    freeze_authority: "puede congelar carteras",
+    lp_unlocked: "liquidez sin bloquear",
+    creator_rug_history: "creador con rugs previos",
+    top_holder: "una cartera concentra demasiado",
+    top10: "top 10 concentra demasiado",
+  } as Record<string, string>,
   minutesAgo: (min: number) => (min < 60 ? `hace ${min} min` : `hace ${Math.floor(min / 60)} h`),
   liq: "liq",
   vol1h: "vol 1h",

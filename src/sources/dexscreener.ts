@@ -105,3 +105,29 @@ function isBetter(a: Pair, b: Pair): boolean {
   if (aSwap !== bSwap) return aSwap;
   return (a.liquidity?.usd ?? 0) > (b.liquidity?.usd ?? 0);
 }
+
+// "DEX paid": the creator paid DexScreener for a token profile (logo, links, description).
+// It costs money, so it shows some commitment, but fresh migrations rarely have it yet.
+const ORDERS_URL = "https://api.dexscreener.com/orders/v1/solana/";
+
+const OrdersSchema = z.object({
+  orders: z.array(
+    z.object({ type: z.string(), status: z.string(), paymentTimestamp: z.number().optional() }),
+  ),
+});
+
+export type DexPaid = { paid: boolean; paidAt: string | undefined };
+
+export async function fetchDexPaid(mint: string): Promise<DexPaid> {
+  const res = await fetch(ORDERS_URL + mint, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error(`DexScreener orders answered ${res.status} for ${mint}`);
+  const parsed = OrdersSchema.safeParse(await res.json());
+  if (!parsed.success) {
+    throw new Error(`DexScreener orders for ${mint} have an unexpected shape:\n${z.prettifyError(parsed.error)}`);
+  }
+  const profile = parsed.data.orders.find((o) => o.type === "tokenProfile" && o.status === "approved");
+  return {
+    paid: profile !== undefined,
+    paidAt: profile?.paymentTimestamp === undefined ? undefined : new Date(profile.paymentTimestamp).toISOString(),
+  };
+}
