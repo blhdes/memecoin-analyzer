@@ -28,12 +28,20 @@ function StatusLine() {
         : "En marcha · PumpPortal desconectado";
   const color = running && connected ? (status.paused ? "bg-mute" : "bg-up") : "bg-down";
   return (
-    <span className="flex items-center gap-2 text-sm text-mute">
+    <Link href="/estado" className="flex min-h-11 items-center gap-2 text-sm text-mute no-underline hover:text-ink">
       <span aria-hidden="true" className={`size-2 rounded-full ${color}`} />
       {text}
-    </span>
+    </Link>
   );
 }
+
+const NAV = [
+  { href: "/", label: "Feed" },
+  { href: "/compras", label: "Compras" },
+  { href: "/propuestas", label: "Propuestas" },
+  { href: "/guardados", label: "Guardados" },
+  { href: "/estado", label: "Estado" },
+];
 
 export function Layout({ children, onLogout }: { children: ReactNode; onLogout: () => void }) {
   const logout = (): void => {
@@ -47,9 +55,11 @@ export function Layout({ children, onLogout }: { children: ReactNode; onLogout: 
             Memecoin Analyzer
           </Link>
           <nav aria-label="Secciones" className="flex flex-wrap gap-x-5 gap-y-1">
-            <Link href="/" className={(active) => (active ? "font-medium underline underline-offset-4" : "text-mute no-underline")}>
-              Feed
-            </Link>
+            {NAV.map((n) => (
+              <Link key={n.href} href={n.href} className={(active) => (active ? "font-medium underline underline-offset-4" : "text-mute no-underline")}>
+                {n.label}
+              </Link>
+            ))}
           </nav>
           <div className="flex flex-[1_1_240px] flex-wrap items-center justify-end gap-5">
             <Search />

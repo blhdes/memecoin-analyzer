@@ -1,7 +1,8 @@
-import { Bookmark, Check, Copy } from "lucide-react";
+import { Check, Copy } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { api, LoginRequired, type TokenDetail } from "../api.ts";
 import { CandleChart, type Mark } from "../components/CandleChart.tsx";
+import { SaveMenu } from "../components/SaveMenu.tsx";
 import { EntryBlock, HistoryBlock, NarrativeBlock, ProposalsBlock, ScoreBlock, SecurityBlock } from "../components/TickerBlocks.tsx";
 import { TokenAvatar } from "../components/TokenAvatar.tsx";
 import { ago, int, pct, price, shortAddress, time, usd } from "../format.ts";
@@ -15,27 +16,6 @@ function Stat({ label, value, note, tone }: { label: string; value: string; note
       <span className={`num text-2xl ${tone === "up" ? "text-up" : tone === "down" ? "text-down" : ""}`}>{value}</span>
       {note !== undefined && <span className="text-sm text-mute">{note}</span>}
     </div>
-  );
-}
-
-function SaveButton({ d, onChange }: { d: TokenDetail; onChange: (lists: string[]) => void }) {
-  const saved = d.lists.includes("general");
-  const toggle = (): void => {
-    (saved ? api.unsave(d.token.address) : api.save(d.token.address)).then(
-      (r) => onChange(r.lists),
-      (err: unknown) => console.error("[panel] save failed:", err),
-    );
-  };
-  return (
-    <button
-      type="button"
-      onClick={toggle}
-      aria-pressed={saved}
-      className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-(--radius) px-4 ${saved ? "bg-surface" : "bg-ink text-bg"}`}
-    >
-      <Bookmark size={16} aria-hidden="true" fill={saved ? "currentColor" : "none"} />
-      {saved ? "Guardado" : "Guardar"}
-    </button>
   );
 }
 
@@ -130,7 +110,7 @@ export function Ticker({ address }: { address: string }) {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <SaveButton d={d} onChange={(lists) => setD({ ...d, lists })} />
+          <SaveMenu address={t.address} lists={d.lists} onChange={(lists) => setD({ ...d, lists })} />
           {tokenLinks(t).map((l) => (
             <a key={l.label} href={l.href} target="_blank" rel="noreferrer" className="flex min-h-11 items-center gap-2 rounded-(--radius) bg-surface px-3.5 no-underline">
               {l.logo !== undefined ? <img src={l.logo} alt="" width={18} height={18} className="rounded-[4px]" /> : l.Icon !== undefined && <l.Icon size={18} aria-hidden="true" />}

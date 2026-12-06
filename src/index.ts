@@ -41,6 +41,10 @@ async function main(): Promise<void> {
     afterFailures: config.alerts.after_failures,
     pumpportalDownMinutes: config.alerts.pumpportal_down_minutes,
     notify: (html) => bot.sendHtml(html),
+    // PumpPortal's connection changes are already logged by the watchlist (every reconnect).
+    log: (up, source, detail) => {
+      if (source !== "pumpportal") db.logEvent(up ? "source_up" : "source_down", undefined, { source, detail });
+    },
     texts: {
       down: (source, detail) => t.alertDown(t.sourceNames[source] ?? source, escapeHtml(detail)),
       up: (source, minutes) => t.alertUp(t.sourceNames[source] ?? source, minutes),

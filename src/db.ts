@@ -115,6 +115,12 @@ CREATE TABLE IF NOT EXISTS saved_tokens (
   PRIMARY KEY (token_address, list_name)
 );
 
+-- Phase 8: named lists for the watchlist (a list can exist while empty). "general" always exists.
+CREATE TABLE IF NOT EXISTS saved_lists (
+  name           TEXT PRIMARY KEY,
+  created_at     TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS bot_state (
   key            TEXT PRIMARY KEY,
   value          TEXT NOT NULL
@@ -160,6 +166,7 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["entry_watch", "whales_exited_pp", "REAL"], // top-10 share lost since the security check (points)
   // Phase 8: web panel
   ["tokens", "image_url", "TEXT"], // from the metadata; '' = the metadata has no image
+  ["saved_tokens", "saved_price_usd", "REAL"], // price when it was saved ("since you saved it")
 ];
 
 function addMissingColumns(db: DatabaseSync): void {
@@ -170,6 +177,11 @@ function addMissingColumns(db: DatabaseSync): void {
     console.log(`[db] added column ${table}.${column}`);
   }
   db.exec("CREATE INDEX IF NOT EXISTS idx_tokens_status ON tokens(status, first_seen_at)");
+  // Every list in use (and "general") gets its row in saved_lists.
+  const now = new Date().toISOString();
+  db.prepare("INSERT OR IGNORE INTO saved_lists (name, created_at) VALUES ('general', ?)").run(now);
+  db.exec(`INSERT OR IGNORE INTO saved_lists (name, created_at)
+           SELECT list_name, MIN(saved_at) FROM saved_tokens GROUP BY list_name`);
 }
 
 export type TokenStatus = "watching" | "dead" | "expired" | "rejected";
@@ -485,9 +497,12 @@ export function openDb(path: string) {
   );
 
   const tokenExists = db.prepare("SELECT 1 FROM tokens WHERE address = ?");
+  // Without a given price, the latest snapshot's (Telegram saves come from fresh proposals).
   const saveToken = db.prepare(
-    "INSERT OR IGNORE INTO saved_tokens (token_address, list_name, saved_at) VALUES (?, ?, ?)",
+    `INSERT OR IGNORE INTO saved_tokens (token_address, list_name, saved_at, saved_price_usd)
+     VALUES (?, ?, ?, COALESCE(?, (SELECT price_usd FROM price_snapshots WHERE token_address = ? ORDER BY taken_at DESC LIMIT 1)))`,
   );
+  const ensureList = db.prepare("INSERT OR IGNORE INTO saved_lists (name, created_at) VALUES (?, ?)");
   const unsaveToken = db.prepare("DELETE FROM saved_tokens WHERE token_address = ? AND list_name = ?");
   const savedTokens = db.prepare(
     `SELECT t.address, t.symbol, t.dex_url, t.status, st.saved_at, a.score, s.liquidity_usd, s.market_cap_usd
@@ -733,8 +748,10 @@ export function openDb(path: string) {
       return tokenExists.get(address) !== undefined;
     },
     /** Returns false if it was already saved in that list. */
-    saveToken(address: string, list = "general"): boolean {
-      return Number(saveToken.run(address, list, new Date().toISOString()).changes) > 0;
+    saveToken(address: string, list = "general", priceUsd: number | null = null): boolean {
+      const now = new Date().toISOString();
+      ensureList.run(list, now);
+      return Number(saveToken.run(address, list, now, priceUsd, address).changes) > 0;
     },
     unsaveToken(address: string, list = "general"): boolean {
       return Number(unsaveToken.run(address, list).changes) > 0;

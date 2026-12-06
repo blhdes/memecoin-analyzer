@@ -135,7 +135,7 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
       await onRound(candidates);
     } catch (err) {
       console.error("[detection] market check failed, will retry next round:", err);
-      db.logEvent("source_error", undefined, { step: "market_check", error: String(err) });
+      db.logEvent("source_error", undefined, { source: "market", step: "market_check", error: String(err) });
       health.fail("market", err);
     } finally {
       checking = false;

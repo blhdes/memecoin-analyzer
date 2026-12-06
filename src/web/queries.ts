@@ -68,7 +68,7 @@ const numOrNull = (v: unknown): number | null => (v === null || v === undefined 
 const strOrNull = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
 
 /** Keeps the shape of a long price series with fewer points (always keeps the last one). */
-function thin(prices: number[], max: number): number[] {
+export function thin(prices: number[], max: number): number[] {
   if (prices.length <= max) return prices;
   const step = (prices.length - 1) / (max - 1);
   return Array.from({ length: max }, (_, i) => prices[Math.round(i * step)] ?? 0);

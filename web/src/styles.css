@@ -50,8 +50,11 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-a {
-  color: inherit;
+/* In the base layer, so color utilities (text-mute…) on links win over it. */
+@layer base {
+  a {
+    color: inherit;
+  }
 }
 
 :focus-visible {

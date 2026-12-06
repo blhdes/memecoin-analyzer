@@ -2,8 +2,12 @@ import { useEffect, useState } from "react";
 import { Route, Switch } from "wouter";
 import { api, LoginRequired } from "./api.ts";
 import { Layout } from "./components/Layout.tsx";
+import { Blocks } from "./pages/Blocks.tsx";
+import { Buys } from "./pages/Buys.tsx";
 import { Feed } from "./pages/Feed.tsx";
 import { Login } from "./pages/Login.tsx";
+import { Saved } from "./pages/Saved.tsx";
+import { Status } from "./pages/Status.tsx";
 import { Ticker } from "./pages/Ticker.tsx";
 
 type Session = "checking" | "in" | "out";
@@ -32,6 +36,10 @@ export function App() {
     <Layout onLogout={() => setSession("out")}>
       <Switch>
         <Route path="/" component={Feed} />
+        <Route path="/compras" component={Buys} />
+        <Route path="/propuestas" component={Blocks} />
+        <Route path="/guardados" component={Saved} />
+        <Route path="/estado" component={Status} />
         <Route path="/t/:address">{(params) => <Ticker address={params.address} />}</Route>
         <Route>
           <p className="text-mute">Esta página no existe.</p>

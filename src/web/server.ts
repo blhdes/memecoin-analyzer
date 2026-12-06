@@ -15,6 +15,7 @@ import { createAuth } from "./auth.ts";
 import { fetchCandles, TIMEFRAMES, type Timeframe } from "./candles.ts";
 import { createImages } from "./images.ts";
 import { FEED_FILTERS, openQueries, type FeedFilter } from "./queries.ts";
+import { Address, registerDelivery2 } from "./routes.ts";
 
 // Phase 8: the personal web panel. A separate service from the bot: if the panel breaks, the bot
 // keeps running. Listens on 127.0.0.1 only; Tailscale (`tailscale serve`) is the only way in,
@@ -26,7 +27,6 @@ const WebEnvSchema = z.object({
   TELEGRAM_BOT_TOKEN: z.string().optional(),
 });
 
-const Address = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/, "not a Solana address");
 const COOKIE = "mc_session";
 const DIST = "web/dist";
 
@@ -228,24 +228,8 @@ function main(): void {
     }
   });
 
-  const ListName = z.string().trim().min(1).max(40).catch("general");
-
-  app.post("/api/token/:address/save", async (c) => {
-    const address = Address.safeParse(c.req.param("address"));
-    if (!address.success || !db.knowsToken(address.data)) return c.json({ error: "unknown" }, 404);
-    const body = (await c.req.json().catch(() => ({}))) as { list?: unknown };
-    const list = ListName.parse(body.list);
-    if (db.saveToken(address.data, list)) db.logEvent("saved", address.data, { via: "web", list });
-    return c.json({ ok: true, lists: q.token(address.data)?.lists ?? [] });
-  });
-
-  app.delete("/api/token/:address/save", (c) => {
-    const address = Address.safeParse(c.req.param("address"));
-    if (!address.success) return c.json({ error: "address" }, 400);
-    const list = ListName.parse(c.req.query("list"));
-    if (db.unsaveToken(address.data, list)) db.logEvent("unsaved", address.data, { via: "web", list });
-    return c.json({ ok: true, lists: q.token(address.data)?.lists ?? [] });
-  });
+  // Compras, Propuestas, Guardados (saving and lists included) and Estado.
+  registerDelivery2(app, { config, db, q });
 
   app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
 

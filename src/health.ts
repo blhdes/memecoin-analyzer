@@ -7,6 +7,8 @@ type Settings = {
   afterFailures: number; // consecutive failures before alerting (counted sources)
   pumpportalDownMinutes: number; // PumpPortal: alert after this long disconnected
   notify: (html: string) => Promise<unknown>;
+  /** Also records the alert in the database, so the web panel's status page can show it. */
+  log?: (up: boolean, source: Source, detail: string) => void;
   texts: { down: (source: Source, detail: string) => string; up: (source: Source, minutes: number) => string };
 };
 
@@ -25,6 +27,7 @@ function createHealth() {
     if (settings === undefined || downSince.has(source)) return;
     downSince.set(source, Date.now());
     console.warn(`[health] ${source} DOWN: ${detail}`);
+    settings.log?.(false, source, detail);
     send(settings.texts.down(source, detail));
   };
 
@@ -34,6 +37,7 @@ function createHealth() {
     downSince.delete(source);
     const minutes = Math.round((Date.now() - since) / 60_000);
     console.log(`[health] ${source} back up after ${minutes} min`);
+    settings.log?.(true, source, `${minutes} min`);
     send(settings.texts.up(source, minutes));
   };
 

@@ -57,4 +57,15 @@ export function madridOffsetSeconds(unixSeconds: number): number {
   return Math.round((local.getTime() - utc.getTime()) / 1000);
 }
 
+/** "4 min", "2 h 10 min", "3 días". */
+export function minutes(m: number): string {
+  if (m < 60) return `${Math.round(m)} min`;
+  if (m < 48 * 60) {
+    const h = Math.floor(m / 60);
+    const rest = Math.round(m - h * 60);
+    return rest === 0 ? `${h} h` : `${h} h ${rest} min`;
+  }
+  return `${Math.round(m / 1440)} días`;
+}
+
 export const shortAddress = (a: string): string => `${a.slice(0, 6)}…${a.slice(-8)}`;

@@ -6,6 +6,17 @@ export class LoginRequired extends Error {
   }
 }
 
+/** A refused call, with the server's own words (shown to the user as they are, in Spanish). */
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly serverMessage: string | null,
+    detail: string,
+  ) {
+    super(detail);
+  }
+}
+
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -16,7 +27,17 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     window.dispatchEvent(new Event("panel:logout")); // App shows the login page
     throw new LoginRequired();
   }
-  if (!res.ok) throw new Error(`${init?.method ?? "GET"} ${path} failed: ${res.status} ${await res.text()}`);
+  if (!res.ok) {
+    const text = await res.text();
+    let serverMessage: string | null = null;
+    try {
+      const body = JSON.parse(text) as { error?: unknown };
+      serverMessage = typeof body.error === "string" ? body.error : null;
+    } catch {
+      serverMessage = null; // not JSON: the detail below keeps the raw text
+    }
+    throw new ApiError(res.status, serverMessage, `${init?.method ?? "GET"} ${path} failed: ${res.status} ${text}`);
+  }
   return (await res.json()) as T;
 }
 
@@ -167,6 +188,97 @@ export type TokenDetail = {
   lists: string[];
   rules: Rules;
 };
+// Delivery 2: Compras, Propuestas, Guardados, Estado.
+export type Period = "24h" | "7d" | "all";
+export type BuyStatus = "bought" | "no_entry" | "waiting";
+export type BuysQuery = { status: BuyStatus | "all"; kind: "all" | "chosen" | "others"; period: Period; sort: "recent" | "pnl" | "pnl_low" | "peak" };
+export type BuyItem = {
+  watchId: number;
+  address: string;
+  symbol: string | null;
+  name: string | null;
+  image: boolean;
+  blockId: string;
+  kind: "chosen" | "control";
+  rank: number | null;
+  status: BuyStatus;
+  startedAt: string;
+  deadline: string;
+  closedAt: string | null;
+  startPrice: number | null;
+  boughtAt: string | null;
+  entryPrice: number | null;
+  sizeUsd: number | null;
+  basis: "entry" | "proposal";
+  perf: {
+    pnlPct: number | null;
+    pnlUsd: number | null;
+    currentPrice: number | null;
+    peakPct: number | null;
+    minutesToPeak: number | null;
+    maxDrawdownPct: number | null;
+    reached50: boolean;
+    reached100: boolean;
+  } | null;
+  spark: number[] | null;
+};
+export type BuysAnswer = {
+  items: BuyItem[];
+  summary: { counts: Record<BuyStatus, number>; shown: number; invested: number; valueNow: number; reached50: number; medianPeakPct: number | null };
+};
+export type BlocksQuery = { show: "all" | "sent" | "skipped"; period: Period };
+export type BlockCandidate = {
+  address: string;
+  symbol: string | null;
+  image: boolean;
+  score: number;
+  rank: number;
+  startPrice: number | null;
+  peakPct: number | null;
+  changePct: number | null;
+  watch: BuyStatus | null;
+};
+export type BlockItem = { blockId: string; sentAt: string | null; skipReason: string | null; chosen: string | null; candidates: BlockCandidate[] };
+export type BlocksAnswer = { items: BlockItem[]; counts: { sent: number; skipped: number; belowMin: number } };
+export type SavedList = { name: string; createdAt: string; count: number };
+export type SavedItem = {
+  address: string;
+  symbol: string | null;
+  name: string | null;
+  image: boolean;
+  status: string;
+  list: string;
+  savedAt: string;
+  savedPrice: number | null;
+  note: string | null;
+  score: number | null;
+  price: number | null;
+  priceAt: string | null;
+  live: boolean;
+  liquidity: number | null;
+  marketCap: number | null;
+  changePct: number | null;
+};
+export type SourceId = "pumpportal" | "market" | "rugcheck" | "ollama";
+export type FullStatus = {
+  at: string;
+  bot: { state: string; since: string | null; memoryMb: number | null; restarts: number | null; paused: boolean; lastBriefing: string | null };
+  sources: { id: SourceId; down: boolean; downSince: string | null; lastWorkAt: string | null; lastHour: number; errors24h: number; reconnects24h: number }[];
+  ollama: {
+    reachable: boolean;
+    version: string | null;
+    model: string;
+    keepAliveMinutes: number;
+    loaded: { name: string; sizeMb: number; vramMb: number; expiresAt: string | null }[];
+  };
+  gpu: { name: string; memUsedMb: number; memTotalMb: number; utilPct: number; tempC: number; powerW: number | null } | null;
+  system: { uptimeH: number; load1: number; ramUsedMb: number; ramTotalMb: number; dbMb: number; diskFreeGb: number; diskTotalGb: number };
+  recent: { at: string; type: string; source: string | null; detail: string | null; minutes: number | null }[];
+};
+
+const query = (params: Record<string, string>): string => new URLSearchParams(params).toString();
+const listPath = (name: string): string => `/api/lists/${encodeURIComponent(name)}`;
+
 export type Candle = { time: number; open: number; high: number; low: number; close: number; volume: number };
 export type CandlesAnswer =
   | { source: "geckoterminal"; tf: string; cached: boolean; candles: Candle[] }
@@ -184,6 +296,18 @@ export const api = {
   search: (q: string) => call<{ results: SearchResult[] }>(`/api/search?q=${encodeURIComponent(q)}`),
   token: (address: string) => call<TokenDetail>(`/api/token/${address}`),
   candles: (address: string, tf: string) => call<CandlesAnswer>(`/api/token/${address}/candles?tf=${tf}`),
-  save: (address: string) => call<{ ok: true; lists: string[] }>(`/api/token/${address}/save`, { method: "POST", body: "{}" }),
-  unsave: (address: string) => call<{ ok: true; lists: string[] }>(`/api/token/${address}/save`, { method: "DELETE" }),
+  save: (address: string, list = "general") =>
+    call<{ ok: true; lists: string[] }>(`/api/token/${address}/save`, { method: "POST", body: JSON.stringify({ list }) }),
+  unsave: (address: string, list = "general") =>
+    call<{ ok: true; lists: string[] }>(`/api/token/${address}/save?${query({ list })}`, { method: "DELETE" }),
+  editSaved: (address: string, list: string, change: { note?: string | null; moveTo?: string }) =>
+    call<{ ok: true; lists: string[] }>(`/api/token/${address}/save`, { method: "PATCH", body: JSON.stringify({ list, ...change }) }),
+  buys: (q: BuysQuery) => call<BuysAnswer>(`/api/buys?${query(q)}`),
+  blocks: (q: BlocksQuery) => call<BlocksAnswer>(`/api/blocks?${query(q)}`),
+  saved: () => call<{ lists: SavedList[]; items: SavedItem[] }>("/api/saved"),
+  lists: () => call<{ lists: SavedList[] }>("/api/lists"),
+  createList: (name: string) => call<{ ok: true }>("/api/lists", { method: "POST", body: JSON.stringify({ name }) }),
+  renameList: (from: string, to: string) => call<{ ok: true }>(listPath(from), { method: "PATCH", body: JSON.stringify({ name: to }) }),
+  deleteList: (name: string) => call<{ ok: true; removed: number }>(listPath(name), { method: "DELETE" }),
+  statusFull: () => call<FullStatus>("/api/status/full"),
 };

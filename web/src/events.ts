@@ -74,11 +74,12 @@ export function describe(item: FeedItem): Described {
     case "source_up":
       return { label: "fuente conectada", tone: "up", text: `Conectado a ${SOURCES[str(d.source)] ?? str(d.source)}.`, meta: null };
     case "source_error":
-      return { label: "error", tone: "down", text: `Fallo en ${str(d.step) || "una fuente"}.`, meta: str(d.error).slice(0, 140) || null };
+      return { label: "error", tone: "down", text: `Fallo en ${SOURCES[str(d.source)] ?? (str(d.step) || "una fuente")}.`, meta: str(d.error).slice(0, 140) || null };
     case "saved":
+      if (str(d.from) !== "") return { label: "guardado", tone: "accent", text: `Lo moviste de «${str(d.from)}» a «${str(d.list)}».`, meta: null };
       return { label: "guardado", tone: "accent", text: `Lo guardaste${str(d.list) && str(d.list) !== "general" ? ` en «${str(d.list)}»` : ""}.`, meta: null };
     case "unsaved":
-      return { label: "quitado", tone: "mute", text: "Lo quitaste de guardados.", meta: null };
+      return { label: "quitado", tone: "mute", text: `Lo quitaste de ${str(d.list) && str(d.list) !== "general" ? `«${str(d.list)}»` : "guardados"}.`, meta: null };
     default:
       return { label: item.type, tone: "mute", text: "", meta: null };
   }
