@@ -1,0 +1,29 @@
+# Memecoin Analyzer executor: follows the official buys with real Jupiter quotes (stop loss, take
+# profit, time limit). Mode "ensayo" only for now: no wallet, nothing is signed or sent.
+# Settings in executor.json; optional Jupiter API key in executor.env (JUPITER_API_KEY=..., not in git).
+# Install once (on the tower):
+#   systemctl --user link ~/memecoin-analyzer/deploy/memecoin-exec.service
+#   systemctl --user enable --now memecoin-exec
+# After changing executor.json or its code:
+#   systemctl --user restart memecoin-exec     (open positions keep the exit they opened with)
+# After the loss limit stopped new buys:
+#   node src/executor/main.ts --reanudar && systemctl --user restart memecoin-exec
+
+[Unit]
+Description=Memecoin Analyzer executor (ensayo: real quotes, nothing signed or sent)
+After=memecoin.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+WorkingDirectory=%h/memecoin-analyzer
+ExecStart=%h/.local/share/fnm/aliases/default/bin/node src/executor/main.ts
+EnvironmentFile=-%h/memecoin-analyzer/executor.env
+Environment=NODE_ENV=production
+NoNewPrivileges=yes
+Restart=always
+RestartSec=10
+TimeoutStopSec=10
+
+[Install]
+WantedBy=default.target

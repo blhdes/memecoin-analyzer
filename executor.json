@@ -1,0 +1,18 @@
+{
+  "mode": "ensayo",
+  "size_sol": 0.1,
+  "max_open": 3,
+  "max_loss_sol": 0.3,
+  "exit": "ladder",
+  "take_profit_pct": 50,
+  "stop_loss_pct": 30,
+  "ladder": [
+    { "at_pct": 50, "sell_pct": 34 },
+    { "at_pct": 100, "sell_pct": 33 },
+    { "at_pct": 300, "sell_pct": 100 }
+  ],
+  "max_hold_hours": 24,
+  "check_seconds": 10,
+  "slippage_bps": 1500,
+  "database": "data/analyzer.db"
+}

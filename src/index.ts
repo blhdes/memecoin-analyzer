@@ -13,10 +13,12 @@ import { processEntries } from "./sim/entry.ts";
 import { createManual, processManualOrders } from "./sim/manual.ts";
 import { formatManualFill } from "./telegram/messages.ts";
 import { createBot } from "./telegram/bot.ts";
+import { startExecRelay } from "./telegram/execRelay.ts";
 import { startManualAnalysis } from "./manualAnalysis.ts";
 import { recheckDexPaid, startDetection } from "./watchlist.ts";
 
-// Paper trading only: this program never holds keys or sends transactions.
+// Paper trading only: this program never holds keys or sends transactions. The executor
+// (src/executor/, its own service) is the only part meant to trade; the bot just relays its messages.
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -92,6 +94,7 @@ async function main(): Promise<void> {
   const manualAnalysis = startManualAnalysis(config, db);
   const proposals = startProposals(config, db, t, (html, saveAddress) => bot.sendHtml(html, saveAddress));
   const briefing = startBriefing(config, db, t, startedAt, (html) => bot.sendHtml(html));
+  const execRelay = startExecRelay(db.raw, (html) => bot.sendHtml(html));
 
   let stopping = false;
   const shutdown = async (signal: string): Promise<void> => {
@@ -99,6 +102,7 @@ async function main(): Promise<void> {
     stopping = true;
     console.log(`[main] ${signal} received, shutting down`);
     briefing.stop();
+    execRelay.stop();
     proposals.stop();
     manualAnalysis.stop();
     detection.stop();

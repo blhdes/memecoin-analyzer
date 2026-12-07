@@ -6,6 +6,7 @@ import type { ScoreResult } from "./analysis/score.ts";
 import type { SecurityResult, TopHolder } from "./analysis/security.ts";
 import type { EventData, EventType } from "./events.ts";
 import type { EntryCheck, EntrySnapshot } from "./sim/entry.ts";
+import { EXEC_SCHEMA } from "./executor/schema.ts";
 import { LEARNING_SCHEMA } from "./learning/stars.ts";
 import { ANALYSIS_REQUESTS_SCHEMA } from "./manualAnalysis.ts";
 import { MANUAL_SCHEMA } from "./sim/manual.ts";
@@ -350,6 +351,7 @@ export function openDb(path: string) {
   db.exec(MANUAL_SCHEMA);
   db.exec(ANALYSIS_REQUESTS_SCHEMA);
   db.exec(LEARNING_SCHEMA);
+  db.exec(EXEC_SCHEMA); // the executor writes these; the bot relays exec_events, the panel reads positions
   addMissingColumns(db);
 
   const insertMigration = db.prepare(
