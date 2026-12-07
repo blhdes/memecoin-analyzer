@@ -106,7 +106,7 @@ export async function buildBriefing(config: Config, db: Db, t: Texts, startedAt:
     const p = config.strategies;
     out.push([
       t.stratTitle(config.simulation.buy_usd, p.take_profit_pct, p.stop_loss_pct, p.max_hold_hours),
-      ...STRATEGY_IDS.map((id) => strategyLine(t.strategyName(id, p.limit_drop_pct), s[id], t)),
+      ...STRATEGY_IDS.map((id) => strategyLine(t.strategyName(id), s[id], t)),
     ].join("\n"));
   }
 

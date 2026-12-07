@@ -11,7 +11,7 @@ export const SECTIONS: SectionText[] = [
   {
     id: "strategies",
     title: "Formas de comprar en paralelo",
-    intro: "Experimental, no oficial: la única compra oficial es la de la regla de entrada. Estas se simulan a la vez sobre los mismos tokens, con el mismo importe y comisión, y se juzgan con la misma salida, solo como datos para afinar la regla y el análisis. Se recalculan con los precios guardados: cambiar un valor cambia también los resultados pasados.",
+    intro: "Experimental, no oficial: la única compra oficial es la de la regla de entrada. Se compara con comprar al proponer, sobre los mismos tokens, con el mismo importe y comisión, y con la misma salida. Se recalculan con los precios guardados: cambiar un valor cambia también los resultados pasados.",
   },
   { id: "simulation", title: "Compras simuladas" },
   { id: "filters", title: "Filtros de candidato" },
@@ -61,8 +61,6 @@ export const TEXT: Record<string, { label: string; help?: string; unit?: string 
   "entry.max_holder_sell_pct": { label: "Venta máxima de una ballena", unit: "%", help: "Un holder del top 10 que venda más que esto bloquea la compra." },
   "entry.fee_pct": { label: "Comisión simulada", unit: "%", help: "Jupiter + pool. El impacto de precio se suma aparte." },
 
-  "strategies.limit_drop_pct": { label: "Límite: por debajo del precio al proponer", unit: "%", help: "Orden límite, válida durante la espera máxima de la regla de entrada." },
-  "strategies.rebound_min_drop_pct": { label: "Rebote: caída mínima", unit: "%", help: "Desde el máximo tras la propuesta. Luego compra en la primera subida de 5 min con más compras que ventas." },
   "strategies.take_profit_pct": { label: "Salida simple: vender al ganar", unit: "%", help: "Orden fija: se vende todo justo a ese nivel." },
   "strategies.stop_loss_pct": { label: "Salida: cortar al perder", unit: "%", help: "Para las dos salidas. Se mira cada 5 min: si cae de golpe, se vende más abajo." },
   "strategies.max_hold_hours": { label: "Salida: vender pasadas", unit: "h", help: "Para las dos salidas: lo que quede se vende pasado este tiempo." },

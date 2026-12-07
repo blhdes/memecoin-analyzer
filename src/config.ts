@@ -31,8 +31,6 @@ export const ConfigSchema = z.object({
     fee_pct: z.number().min(0).max(10),
   }),
   strategies: z.object({
-    limit_drop_pct: z.number().min(1).max(90),
-    rebound_min_drop_pct: z.number().min(5).max(95),
     take_profit_pct: z.number().min(5).max(1000),
     stop_loss_pct: z.number().min(5).max(95),
     max_hold_hours: z.number().min(1).max(168),

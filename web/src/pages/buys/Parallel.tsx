@@ -11,17 +11,13 @@ import { tag } from "../../theme.ts";
 // all judged with the same exit (simple or ladder). NOT official: extra data for refining the rule and
 // the analysis.
 
-const ORDER: StrategyId[] = ["at_proposal", "limit", "rebound", "lateral"];
+const ORDER: StrategyId[] = ["at_proposal", "lateral"];
 const FEW = 30;
 
 function strategyText(id: StrategyId, p: StrategyParams): { name: string; how: string } {
   switch (id) {
     case "at_proposal":
       return { name: "Al proponer", how: "compra en cuanto se propone, a ese precio" };
-    case "limit":
-      return { name: `Límite −${p.limit_drop_pct} %`, how: `orden ${p.limit_drop_pct} % bajo el precio al proponer, válida ${p.max_wait_hours} h` };
-    case "rebound":
-      return { name: "Rebote", how: `tras caer ${p.rebound_min_drop_pct} % desde el máximo, primera subida de 5 min con más compras` };
     case "lateral":
       return { name: "Lateral (oficial)", how: "la regla de entrada, juzgada aquí con la misma salida" };
   }
@@ -50,7 +46,7 @@ const PERIOD: { id: ParallelQuery["period"]; label: string }[] = [
 ];
 
 const SUMMARY_COLS = "lg:grid lg:grid-cols-[minmax(220px,1.8fr)_repeat(5,minmax(0,1fr))] lg:items-center lg:gap-4";
-const ROW_COLS = "lg:grid lg:grid-cols-[minmax(200px,1.5fr)_repeat(4,minmax(0,1fr))] lg:items-center lg:gap-4";
+const ROW_COLS = "lg:grid lg:grid-cols-[minmax(200px,1.5fr)_repeat(2,minmax(0,1fr))] lg:items-center lg:gap-4";
 
 function Cell({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -151,7 +147,7 @@ export function Parallel() {
     <div className="flex flex-col gap-(--sec)">
       <div className="flex max-w-[75ch] flex-col gap-1.5 text-mute">
         <p className="m-0">
-          <span className="font-medium text-ink">Experimental, no oficial.</span> La única compra oficial es la de la regla de entrada (pestaña Oficial). Aquí se prueban otras formas de comprar sobre los mismos tokens, solo como datos para afinar la regla y el análisis.
+          <span className="font-medium text-ink">Experimental, no oficial.</span> La única compra oficial es la de la regla de entrada (pestaña Oficial). Aquí se compara con comprar en cuanto se propone, sobre los mismos tokens y con la misma salida, para ver si la regla aporta algo. (Límite y Rebote se quitaron el 7-dic: perdían más que comprar al proponer.)
         </p>
         {p !== undefined && (
           <p className="m-0 text-sm">

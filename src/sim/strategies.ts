@@ -6,14 +6,14 @@
 // change in Ajustes also changes the past (handy for comparing, but easy to over-fit: be careful).
 // Every decision only looks at snapshots up to that moment, never ahead.
 
-export type StrategyId = "at_proposal" | "limit" | "rebound" | "lateral";
-export const STRATEGY_IDS: StrategyId[] = ["at_proposal", "limit", "rebound", "lateral"];
+// "limit" (order X % below the proposal price) and "rebound" (first rise after a V-shaped drop) were
+// removed on 2026-12-07: both lost more than buying at the proposal (code in git, commit bd485ef).
+export type StrategyId = "at_proposal" | "lateral";
+export const STRATEGY_IDS: StrategyId[] = ["at_proposal", "lateral"];
 
 export type Snap = { at: number; price: number; liquidity: number; buysM5: number; sellsM5: number };
 
 export type StrategyParams = {
-  limit_drop_pct: number; // "a bit lower": limit order this far below the proposal price
-  rebound_min_drop_pct: number; // "rebound": fall at least this far from the high since the proposal
   take_profit_pct: number;
   stop_loss_pct: number;
   max_hold_hours: number;
@@ -87,52 +87,12 @@ function snapAt(snaps: Snap[], at: number): Snap | undefined {
 
 type EntryResult = Entry | "waiting" | "no_entry";
 
-function waitOver(w: WatchInput, now: number, p: StrategyParams): boolean {
-  return now >= w.startedAt + p.max_wait_hours * HOUR;
-}
-
 /** Buy right when the token is proposed, at that moment's price. */
 function atProposal(w: WatchInput, snaps: Snap[], p: StrategyParams): EntryResult {
   const before = snapAt(snaps, w.startedAt);
   const price = w.startPrice ?? before?.price;
   if (price === undefined || price <= 0) return "no_entry";
   return entryAt(w.startedAt, price, before?.liquidity ?? 0, p);
-}
-
-/**
- * Limit order X % below the proposal price, valid for the wait. With 5-min snapshots we only see
- * the price every 5 min: a real limit order fills at its own price as the price goes through it.
- */
-function limit(w: WatchInput, snaps: Snap[], now: number, p: StrategyParams): EntryResult {
-  if (w.startPrice === null || w.startPrice <= 0) return "no_entry";
-  const level = w.startPrice * (1 - p.limit_drop_pct / 100);
-  const end = w.startedAt + p.max_wait_hours * HOUR;
-  const hit = snaps.find((s) => s.at > w.startedAt && s.at <= end && s.price <= level);
-  if (hit !== undefined) return entryAt(hit.at, level, hit.liquidity, p);
-  return waitOver(w, now, p) ? "no_entry" : "waiting";
-}
-
-/**
- * Rebound: once the price is at least X % under its high since the proposal, buy the first 5-min
- * rise that comes with more buys than sells (a V bounce), without waiting for a sideways range.
- */
-function rebound(w: WatchInput, snaps: Snap[], now: number, p: StrategyParams): EntryResult {
-  const end = w.startedAt + p.max_wait_hours * HOUR;
-  let high = w.startPrice ?? 0;
-  let prev = snapAt(snaps, w.startedAt);
-  for (const s of snaps) {
-    if (s.at <= w.startedAt) continue;
-    if (s.at > end) break;
-    if (prev !== undefined && high > 0) {
-      const dropPct = ((high - prev.price) / high) * 100;
-      if (dropPct >= p.rebound_min_drop_pct && s.price > prev.price && s.buysM5 > s.sellsM5) {
-        return entryAt(s.at, s.price, s.liquidity, p);
-      }
-    }
-    high = Math.max(high, s.price);
-    prev = s;
-  }
-  return waitOver(w, now, p) ? "no_entry" : "waiting";
 }
 
 /** The entry rule that already runs live ("price goes sideways after the drop"), renamed. */
@@ -234,10 +194,7 @@ export function ladderExit(entry: Entry, snaps: Snap[], now: number, p: Strategy
 
 export function runStrategy(id: StrategyId, w: WatchInput, snaps: Snap[], now: number, p: StrategyParams, exit: ExitMode = "simple"): Trade {
   const e =
-    id === "at_proposal" ? atProposal(w, snaps, p)
-    : id === "limit" ? limit(w, snaps, now, p)
-    : id === "rebound" ? rebound(w, snaps, now, p)
-    : lateral(w);
+    id === "at_proposal" ? atProposal(w, snaps, p) : lateral(w);
   if (e === "waiting" || e === "no_entry") return { status: e };
   return exit === "ladder" ? ladderExit(e, snaps, now, p) : simpleExit(e, snaps, now, p);
 }

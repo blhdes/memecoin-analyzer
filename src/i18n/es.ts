@@ -147,8 +147,8 @@ export const es = {
   fewData: "pocos datos",
   stratTitle: (size: number, tp: number, sl: number, hours: number) =>
     `<b>Formas de comprar en paralelo</b> · experimental, no oficial (mismos tokens, ${size} $ cada compra; salida: +${tp} %, −${sl} % o a las ${hours} h; media tras comisiones)`,
-  strategyName: (id: "at_proposal" | "limit" | "rebound" | "lateral", limitPct: number): string =>
-    ({ at_proposal: "Al proponer", limit: `Límite −${limitPct} %`, rebound: "Rebote", lateral: "Lateral (la regla oficial, con la misma salida)" })[id],
+  strategyName: (id: "at_proposal" | "lateral"): string =>
+    ({ at_proposal: "Al proponer", lateral: "Lateral (la regla oficial, con la misma salida)" })[id],
   stratLine: (label: string, bought: number, decided: number, closed: number, tp: number, sl: number, time: number,
     mean: string, win: string, pnl: string) =>
     `${label}: compró ${bought} de ${decided} · ${closed} cerradas (${tp} ganando, ${sl} cortadas, ${time} por tiempo): ` +
