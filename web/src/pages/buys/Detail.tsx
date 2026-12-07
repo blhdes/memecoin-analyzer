@@ -4,6 +4,7 @@ import { api, detailCsvUrl, type DetailAnswer, type DetailQuery, type DetailRow 
 import { signTone, Tabs } from "../../components/Tabs.tsx";
 import { TokenAvatar } from "../../components/TokenAvatar.tsx";
 import { capUsd, dateTime, int, pct } from "../../format.ts";
+import { gapNote } from "../../gap.ts";
 import { tag } from "../../theme.ts";
 
 // Compras → Detalle: the test week's data, one row per proposal (chosen and control): the market at
@@ -54,8 +55,9 @@ function Summary({ rows }: { rows: DetailRow[] }) {
   const done = rows.filter((r) => r.next3h.done);
   const up50 = done.filter((r) => (r.next3h.peakPct ?? -100) >= 50).length;
   const down30 = done.filter((r) => r.next3h.first === "down30").length;
+  // Results a hole in the data (power cut) could have changed don't count.
   const closed = (pick: (r: DetailRow) => DetailRow["window"]["lateral"]): number[] =>
-    rows.flatMap((r) => (pick(r).status === "closed" && pick(r).returnPct !== null ? [pick(r).returnPct ?? 0] : []));
+    rows.flatMap((r) => (pick(r).status === "closed" && pick(r).returnPct !== null && pick(r).gap === null ? [pick(r).returnPct ?? 0] : []));
   const rule = closed((r) => r.window.lateral);
   const atProp = closed((r) => r.window.atProposal);
   const mean = (v: number[]): number | null => (v.length === 0 ? null : v.reduce((s, x) => s + x, 0) / v.length);
@@ -78,6 +80,17 @@ function Summary({ rows }: { rows: DetailRow[] }) {
         </div>
       ))}
     </section>
+  );
+}
+
+function WindowLine({ label, e }: { label: string; e: DetailRow["window"]["lateral"] }) {
+  return (
+    <>
+      <span className={`num text-sm ${e.gap === null ? signTone(e.returnPct) : "text-mute line-through"}`}>
+        {label}: {exitText(e)}
+      </span>
+      {e.gap !== null && e.gap.why !== "entry" && <span className="text-xs text-mute">{gapNote(e.gap)}</span>}
+    </>
   );
 }
 
@@ -122,10 +135,11 @@ function Row({ r }: { r: DetailRow }) {
       </Cell>
       <Cell label="regla oficial">
         <span className="text-sm">{rule}</span>
+        {r.rule.gap !== null && <span className="text-xs text-mute">{gapNote(r.rule.gap)}</span>}
       </Cell>
       <Cell label="ventana 3 h">
-        <span className={`num text-sm ${signTone(r.window.lateral.returnPct)}`}>regla: {exitText(r.window.lateral)}</span>
-        <span className={`num text-sm ${signTone(r.window.atProposal.returnPct)}`}>al proponer: {exitText(r.window.atProposal)}</span>
+        <WindowLine label="regla" e={r.window.lateral} />
+        <WindowLine label="al proponer" e={r.window.atProposal} />
       </Cell>
     </Link>
   );

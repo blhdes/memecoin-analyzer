@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { loadExecConfig, type ExecConfig } from "../executor/config.ts";
 import type { ExitPlan } from "../executor/exit.ts";
 import type { Db } from "../db.ts";
+import { createGapMarks, type GapMark } from "./gapMarks.ts";
 import { mayHaveImage } from "./images.ts";
 
 // Compras → Ensayo: what the executor (src/executor/, service memecoin-exec) is doing with the
@@ -38,6 +39,7 @@ export type ExecPositionView = {
   valueSol: number | null; // open: what is left, as if sold at the last quote
   pnlSol: number | null; // sold + value − cost
   pnlPct: number | null;
+  gap: GapMark | null; // a hole in the data (power cut) could have changed it: kept in the wallet, out of the results
   peakPct: number | null; // best and worst return of the tokens held, seen at each check
   lowPct: number | null;
   checkedAt: string | null;
@@ -51,7 +53,19 @@ export type ExecAnswer = {
   watching: boolean;
   lastCheckAt: string | null;
   loss: { sinceAt: string | null; pnlSol: number; stoppedAt: string | null };
-  totals: { open: number; closed: number; investedSol: number; pnlSol: number; closedPnlSol: number; winRatePct: number | null; freeSol: number | null };
+  // Results (open … winRatePct) leave out positions a hole in the data could have changed (gap).
+  // walletPnlSol counts them all: every buy spent simulated money. leftOut = how many were left out.
+  totals: {
+    open: number;
+    closed: number;
+    investedSol: number;
+    pnlSol: number;
+    closedPnlSol: number;
+    winRatePct: number | null;
+    freeSol: number | null;
+    walletPnlSol: number;
+    leftOut: number;
+  };
   positions: ExecPositionView[];
   skips: ExecSkipView[];
 };
@@ -99,11 +113,13 @@ export function createExecView(db: DatabaseSync) {
   const state = db.prepare("SELECT key, value FROM exec_state");
   const cashFlows = db.prepare(`SELECT COALESCE(SUM(CASE WHEN side = 'sell' THEN lamports ELSE -lamports END), 0) AS flow FROM exec_fills`);
   const lastCheck = db.prepare("SELECT MAX(last_checked_at) AS at FROM exec_positions WHERE status = 'open'");
+  const gapMarks = createGapMarks(db);
 
   return {
     list(now = Date.now()): ExecAnswer {
       const { settings, error } = readSettings();
       const st = new Map(state.all().map((r) => [String(r.key), String(r.value)]));
+      const marks = gapMarks.load();
 
       const fillsBy = new Map<number, (Record<string, unknown>)[]>();
       for (const f of fills.all()) {
@@ -142,6 +158,7 @@ export function createExecView(db: DatabaseSync) {
           lowPct: r.low_return_pct === null ? null : Number(r.low_return_pct),
           checkedAt: r.last_checked_at === null ? null : String(r.last_checked_at),
           plan: JSON.parse(String(r.exit_json)) as ExitPlan,
+          gap: marks.exec(id),
           fills: own.map((f) => ({
             at: String(f.at),
             side: f.side === "buy" ? "buy" : "sell",
@@ -156,7 +173,9 @@ export function createExecView(db: DatabaseSync) {
         };
       });
 
-      const closed = out.filter((p) => p.status === "closed");
+      const counted = out.filter((p) => p.gap === null);
+      const closed = counted.filter((p) => p.status === "closed");
+      // The loss limit is the executor's own rule: it counts every position, as the executor does.
       const sinceAt = st.get("loss_since") ?? null;
       const lossPnl = out
         .filter((p) => sinceAt === null || p.openedAt >= sinceAt)
@@ -171,13 +190,15 @@ export function createExecView(db: DatabaseSync) {
         lastCheckAt,
         loss: { sinceAt, pnlSol: lossPnl, stoppedAt: st.get("loss_stop") ?? null },
         totals: {
-          open: out.length - closed.length,
+          open: counted.length - closed.length,
           closed: closed.length,
-          investedSol: out.reduce((s, p) => s + p.costSol, 0),
-          pnlSol: out.reduce((s, p) => s + (p.pnlSol ?? 0), 0),
+          investedSol: counted.reduce((s, p) => s + p.costSol, 0),
+          pnlSol: counted.reduce((s, p) => s + (p.pnlSol ?? 0), 0),
           closedPnlSol: closed.reduce((s, p) => s + (p.pnlSol ?? 0), 0),
           winRatePct: closed.length === 0 ? null : (closed.filter((p) => (p.pnlSol ?? 0) > 0).length / closed.length) * 100,
           freeSol: settings === null ? null : settings.bankroll_sol + Number(cashFlows.get()?.flow ?? 0) / LAMPORTS,
+          walletPnlSol: out.reduce((s, p) => s + (p.pnlSol ?? 0), 0),
+          leftOut: out.length - counted.length,
         },
         positions: out,
         skips: skips.all().map((s) => ({

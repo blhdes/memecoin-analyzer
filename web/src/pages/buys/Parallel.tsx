@@ -3,6 +3,7 @@ import { Link } from "wouter";
 import { api, type ExitMode, type ParallelAnswer, type ParallelCell, type ParallelQuery, type StrategyId, type StrategyParams, type StrategyStats } from "../../api.ts";
 import { ladderSteps, windowSteps } from "../../../../src/sim/strategies.ts";
 import { signTone, Tabs } from "../../components/Tabs.tsx";
+import { gapNote } from "../../gap.ts";
 import { TokenAvatar } from "../../components/TokenAvatar.tsx";
 import { dateTime, feePct, int, money, pct, time } from "../../format.ts";
 import { tag } from "../../theme.ts";
@@ -78,7 +79,7 @@ function closedText(s: StrategyStats, exit: ExitMode, p: StrategyParams): string
   return `${int(s.firstSold)} llegaron a +${steps[0]?.levelPct ?? 0} % · ${int(s.takeProfit)} todo vendido · ${int(s.stopLoss)} corte · ${int(s.timeExit)} tiempo`;
 }
 
-function SummaryRow({ id, s, p, exit }: { id: StrategyId; s: StrategyStats; p: StrategyParams; exit: ExitMode }) {
+function SummaryRow({ id, s, p, exit, leftOut }: { id: StrategyId; s: StrategyStats; p: StrategyParams; exit: ExitMode; leftOut: number }) {
   const t = strategyText(id, p);
   const official = id === "lateral";
   return (
@@ -86,6 +87,7 @@ function SummaryRow({ id, s, p, exit }: { id: StrategyId; s: StrategyStats; p: S
       <div className="flex basis-full flex-col lg:basis-auto">
         <span className={`font-semibold ${official ? "text-accent" : ""}`}>{t.name}</span>
         <span className="text-sm text-mute">{t.how}</span>
+        {leftOut > 0 && <span className="text-sm text-mute">{`${int(leftOut)} sin contar: el apagón pudo cambiarlas`}</span>}
       </div>
       <Cell label="compró">
         <span className="num">
@@ -125,13 +127,15 @@ function outcomeText(c: ParallelCell, p: StrategyParams, exit: ExitMode): string
 }
 
 function Outcome({ c, p, exit }: { c: ParallelCell; p: StrategyParams; exit: ExitMode }) {
-  if (c.status === "waiting") return <span className="text-sm text-mute">esperando</span>;
-  if (c.status === "no_entry") return <span className="text-sm text-mute">no compró</span>;
+  const note = c.gap === null ? null : <span className="text-xs text-mute">{gapNote(c.gap)}</span>;
+  if (c.status === "waiting") return <><span className="text-sm text-mute">esperando</span>{note}</>;
+  if (c.status === "no_entry") return <><span className="text-sm text-mute">no compró</span>{note}</>;
   const how = outcomeText(c, p, exit);
   return (
     <>
-      <span className={`num ${signTone(c.returnPct)}`}>{c.returnPct === null ? "sin precio aún" : pct(c.returnPct)}</span>
+      <span className={`num ${c.gap === null ? signTone(c.returnPct) : "text-mute line-through"}`}>{c.returnPct === null ? "sin precio aún" : pct(c.returnPct)}</span>
       <span className="text-xs text-mute">{how}</span>
+      {c.gap !== null && <span className="text-xs text-mute">{gapNote(c.gap)}</span>}
     </>
   );
 }
@@ -189,7 +193,7 @@ export function Parallel() {
               ))}
             </div>
             {ORDER.map((id) => (
-              <SummaryRow key={id} id={id} s={data.summary[id]} p={p} exit={exit} />
+              <SummaryRow key={id} id={id} s={data.summary[id]} p={p} exit={exit} leftOut={data.leftOut[id]} />
             ))}
           </section>
 

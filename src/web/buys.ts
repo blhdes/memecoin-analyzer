@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { z } from "zod";
 import { performance, type PricePoint } from "../sim/tracker.ts";
+import { createGapMarks, type GapMark } from "./gapMarks.ts";
 import { mayHaveImage } from "./images.ts";
 import { thin } from "./queries.ts";
 
@@ -51,6 +52,9 @@ export type BuyItem = {
   basis: "entry" | "proposal"; // what the numbers are measured from
   perf: BuyPerf | null;
   spark: number[] | null;
+  // A hole in the data (power cut) could have changed it: the rule's buy (pnl left out of the
+  // totals) or its best moment (left out of +50 % and the median top).
+  gap: { entry: GapMark | null; peak: GapMark | null };
 };
 
 export type BuysSummary = {
@@ -60,6 +64,7 @@ export type BuysSummary = {
   valueNow: number;
   reached50: number; // share (%) of shown rows with data that reached +50 %
   medianPeakPct: number | null;
+  leftOut: number; // shown rows with something a hole in the data could have changed
 };
 
 const n = (v: SQLInputValue | undefined): number | null => (v === null || v === undefined ? null : Number(v));
@@ -74,10 +79,12 @@ function median(values: number[]): number | null {
 
 export function createBuys(db: DatabaseSync, getFeePct: () => number) {
   const pointsOf = db.prepare("SELECT taken_at, price_usd FROM price_snapshots WHERE token_address = ? ORDER BY taken_at");
+  const gapMarks = createGapMarks(db);
 
   return {
     list(f: BuysFilters, now = Date.now()): { items: BuyItem[]; summary: BuysSummary } {
       const feePct = getFeePct();
+      const marks = gapMarks.load();
       const where: string[] = [];
       const args: SQLInputValue[] = [];
       const since = PERIOD_MS[f.period];
@@ -166,6 +173,8 @@ export function createBuys(db: DatabaseSync, getFeePct: () => number) {
           basis: bought ? "entry" : "proposal",
           perf,
           spark: after.length >= 3 ? thin(after, SPARK_POINTS) : null,
+          // Only a bought row's result depends on the rule's timing; the rest are measured from the proposal.
+          gap: { entry: bought ? marks.entry(Number(r.id)) : null, peak: marks.peak(Number(r.id)) },
         };
       });
 
@@ -181,10 +190,10 @@ export function createBuys(db: DatabaseSync, getFeePct: () => number) {
         });
       }
 
-      const boughtShown = items.filter((i) => i.basis === "entry" && i.sizeUsd !== null);
+      const boughtShown = items.filter((i) => i.basis === "entry" && i.sizeUsd !== null && i.gap.entry === null);
       const invested = boughtShown.reduce((sum, i) => sum + (i.sizeUsd ?? 0), 0);
       const valueNow = boughtShown.reduce((sum, i) => sum + (i.sizeUsd ?? 0) * (1 + (i.perf?.pnlPct ?? 0) / 100), 0);
-      const withPeak = items.filter((i) => i.perf?.peakPct !== null && i.perf?.peakPct !== undefined);
+      const withPeak = items.filter((i) => i.perf?.peakPct !== null && i.perf?.peakPct !== undefined && i.gap.peak === null && i.gap.entry === null);
       return {
         items,
         summary: {
@@ -194,6 +203,7 @@ export function createBuys(db: DatabaseSync, getFeePct: () => number) {
           valueNow,
           reached50: withPeak.length === 0 ? 0 : (withPeak.filter((i) => i.perf?.reached50 === true).length / withPeak.length) * 100,
           medianPeakPct: median(withPeak.map((i) => i.perf?.peakPct ?? 0)),
+          leftOut: items.filter((i) => i.gap.entry !== null || i.gap.peak !== null).length,
         },
       };
     },

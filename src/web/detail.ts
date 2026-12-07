@@ -5,6 +5,7 @@ import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { strategyParams, toWatchInput, type WatchRow } from "../sim/metrics.ts";
 import { runStrategy, type ExitReason, type Trade } from "../sim/strategies.ts";
+import { createGapMarks, type GapMark } from "./gapMarks.ts";
 import { mayHaveImage } from "./images.ts";
 import { periodStart } from "./parallel.ts";
 
@@ -25,7 +26,8 @@ export const DetailFilters = z.object({
 });
 export type DetailFilters = z.infer<typeof DetailFilters>;
 
-type Exit = { status: Trade["status"]; returnPct: number | null; reason: ExitReason | null };
+// gap: a hole in the data (power cut) could have changed this result, so it doesn't count.
+type Exit = { status: Trade["status"]; returnPct: number | null; reason: ExitReason | null; gap: GapMark | null };
 export type DetailRow = {
   watchId: number;
   address: string;
@@ -57,7 +59,7 @@ export type DetailRow = {
     endPct: number | null; // value at 3 h (or now, if not done)
     endMarketCap: number | null;
   };
-  rule: { status: "waiting" | "bought" | "no_entry"; minutesAfter: number | null; vsProposalPct: number | null; marketCap: number | null };
+  rule: { status: "waiting" | "bought" | "no_entry"; minutesAfter: number | null; vsProposalPct: number | null; marketCap: number | null; gap: GapMark | null };
   window: { lateral: Exit; atProposal: Exit };
 };
 export type DetailAnswer = { since: string | null; trialSince: string; rows: DetailRow[] };
@@ -65,10 +67,10 @@ export type DetailAnswer = { since: string | null; trialSince: string; rows: Det
 const num = (v: unknown): number | null => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v));
 const pctVs = (p: number | null, base: number | null): number | null => (p === null || base === null || base <= 0 ? null : (p / base - 1) * 100);
 
-function exitOf(t: Trade): Exit {
-  if (t.status === "closed") return { status: t.status, returnPct: t.exit.returnPct, reason: t.exit.reason };
-  if (t.status === "open") return { status: t.status, returnPct: t.returnPct, reason: null };
-  return { status: t.status, returnPct: null, reason: null };
+function exitOf(t: Trade, gap: GapMark | null): Exit {
+  if (t.status === "closed") return { status: t.status, returnPct: t.exit.returnPct, reason: t.exit.reason, gap };
+  if (t.status === "open") return { status: t.status, returnPct: t.returnPct, reason: null, gap };
+  return { status: t.status, returnPct: null, reason: null, gap };
 }
 
 export function createDetail(db: Db, getConfig: () => Config) {
@@ -78,9 +80,11 @@ export function createDetail(db: Db, getConfig: () => Config) {
   );
   const minutes = db.raw.prepare("SELECT t, high, low, close FROM candles_1m WHERE token_address = ? AND t >= ? AND t <= ? ORDER BY t");
   const blockOf = db.raw.prepare("SELECT candidates_json FROM proposals WHERE block_id = ?");
+  const gapMarks = createGapMarks(db.raw);
 
   function list(f: DetailFilters, now = Date.now()): DetailAnswer {
     const config = getConfig();
+    const marks = gapMarks.load();
     const params = strategyParams(config);
     const where: string[] = [];
     const args: SQLInputValue[] = [];
@@ -215,8 +219,12 @@ export function createDetail(db: Db, getConfig: () => Config) {
           minutesAfter: buyAt === null ? null : Math.round((buyAt - start) / 60_000),
           vsProposalPct: pctVs(row.market_price, p0),
           marketCap: cap(row.market_price),
+          gap: marks.entry(Number(r.id)),
         },
-        window: { lateral: exitOf(lateral), atProposal: exitOf(atProposal) },
+        window: {
+          lateral: exitOf(lateral, marks.trade(Number(r.id), "lateral", "window")),
+          atProposal: exitOf(atProposal, marks.trade(Number(r.id), "at_proposal", "window")),
+        },
       };
     });
     return { since: since === null ? null : new Date(since).toISOString(), trialSince: config.simulation.trial_since, rows: out };
@@ -254,12 +262,15 @@ const CSV_COLUMNS: [string, (r: DetailRow) => string | number | null][] = [
   ["regla_min_tras_propuesta", (r) => r.rule.minutesAfter],
   ["regla_vs_propuesta_pct", (r) => r.rule.vsProposalPct],
   ["regla_capitalizacion_usd", (r) => r.rule.marketCap],
+  ["regla_apagon", (r) => (r.rule.gap === null ? 0 : 1)], // 1 = a hole in the data (power cut) could have changed the rule's decision: don't count it
   ["ventana_regla_estado", (r) => r.window.lateral.status],
   ["ventana_regla_resultado_pct", (r) => r.window.lateral.returnPct],
   ["ventana_regla_motivo", (r) => r.window.lateral.reason],
+  ["ventana_regla_apagon", (r) => (r.window.lateral.gap === null ? 0 : 1)],
   ["ventana_al_proponer_estado", (r) => r.window.atProposal.status],
   ["ventana_al_proponer_resultado_pct", (r) => r.window.atProposal.returnPct],
   ["ventana_al_proponer_motivo", (r) => r.window.atProposal.reason],
+  ["ventana_al_proponer_apagon", (r) => (r.window.atProposal.gap === null ? 0 : 1)],
 ];
 
 function csvCell(v: string | number | null): string {

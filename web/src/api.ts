@@ -199,6 +199,9 @@ export type TokenDetail = {
 export type Period = "24h" | "7d" | "all";
 export type BuyStatus = "bought" | "no_entry" | "waiting";
 export type BuysQuery = { status: BuyStatus | "all"; kind: "all" | "chosen" | "others"; period: Period; sort: "recent" | "pnl" | "pnl_low" | "peak" };
+/** A hole in the data (power cut) could have changed this result, so it doesn't count (src/web/gapMarks.ts). */
+export type GapMark = { gapStart: string; gapEnd: string | null; why: string };
+
 export type BuyItem = {
   watchId: number;
   address: string;
@@ -228,10 +231,11 @@ export type BuyItem = {
     reached100: boolean;
   } | null;
   spark: number[] | null;
+  gap: { entry: GapMark | null; peak: GapMark | null };
 };
 export type BuysAnswer = {
   items: BuyItem[];
-  summary: { counts: Record<BuyStatus, number>; shown: number; invested: number; valueNow: number; reached50: number; medianPeakPct: number | null };
+  summary: { counts: Record<BuyStatus, number>; shown: number; invested: number; valueNow: number; reached50: number; medianPeakPct: number | null; leftOut: number };
 };
 export type BlocksQuery = { show: "all" | "sent" | "skipped"; period: Period };
 export type BlockCandidate = {
@@ -364,6 +368,7 @@ export type ParallelCell = {
   reason: ExitReason | null;
   sold: { at: string; levelPct: number }[];
   returnPct: number | null;
+  gap: GapMark | null;
 };
 export type ParallelRow = {
   watchId: number;
@@ -375,7 +380,13 @@ export type ParallelRow = {
   startedAt: string;
   cells: Record<StrategyId, ParallelCell>;
 };
-export type ParallelAnswer = { params: StrategyParams; exit: ExitMode; summary: Record<StrategyId, StrategyStats>; rows: ParallelRow[] };
+export type ParallelAnswer = {
+  params: StrategyParams;
+  exit: ExitMode;
+  summary: Record<StrategyId, StrategyStats>;
+  leftOut: Record<StrategyId, number>;
+  rows: ParallelRow[];
+};
 
 // Compras → Ensayo: the executor's positions with real Jupiter quotes (src/web/exec.ts). Copied by
 // hand: that file uses Node types the panel doesn't load.
@@ -417,6 +428,7 @@ export type ExecPosition = {
   lowPct: number | null;
   checkedAt: string | null;
   plan: ExecPlan;
+  gap: GapMark | null;
   fills: ExecFill[];
 };
 export type ExecAnswer = {
@@ -425,7 +437,17 @@ export type ExecAnswer = {
   watching: boolean;
   lastCheckAt: string | null;
   loss: { sinceAt: string | null; pnlSol: number; stoppedAt: string | null };
-  totals: { open: number; closed: number; investedSol: number; pnlSol: number; closedPnlSol: number; winRatePct: number | null; freeSol: number | null };
+  totals: {
+    open: number;
+    closed: number;
+    investedSol: number;
+    pnlSol: number;
+    closedPnlSol: number;
+    winRatePct: number | null;
+    freeSol: number | null;
+    walletPnlSol: number; // every position, for the wallet
+    leftOut: number; // positions a hole in the data could have changed
+  };
   positions: ExecPosition[];
   skips: { at: string; address: string; symbol: string | null; reason: string }[];
 };
@@ -472,7 +494,7 @@ const listPath = (name: string): string => `/api/lists/${encodeURIComponent(name
 
 // Compras → Detalle (src/web/detail.ts). Copied by hand: that file uses Node types the panel doesn't load.
 export type DetailQuery = { kind: "all" | "chosen" | "control"; period: Period | "trial" };
-type DetailExit = { status: "waiting" | "no_entry" | "open" | "closed"; returnPct: number | null; reason: "take_profit" | "stop_loss" | "time" | "peak" | null };
+type DetailExit = { status: "waiting" | "no_entry" | "open" | "closed"; returnPct: number | null; reason: "take_profit" | "stop_loss" | "time" | "peak" | null; gap: GapMark | null };
 export type DetailRow = {
   watchId: number;
   address: string;
@@ -496,7 +518,7 @@ export type DetailRow = {
     endPct: number | null;
     endMarketCap: number | null;
   };
-  rule: { status: "waiting" | "bought" | "no_entry"; minutesAfter: number | null; vsProposalPct: number | null; marketCap: number | null };
+  rule: { status: "waiting" | "bought" | "no_entry"; minutesAfter: number | null; vsProposalPct: number | null; marketCap: number | null; gap: GapMark | null };
   window: { lateral: DetailExit; atProposal: DetailExit };
 };
 export type DetailAnswer = { since: string | null; trialSince: string; rows: DetailRow[] };

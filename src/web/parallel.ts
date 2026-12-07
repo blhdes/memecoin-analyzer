@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { strategyParams, toWatchInput, type WatchRow } from "../sim/metrics.ts";
-import { compareStrategies, runStrategy, STRATEGY_IDS, type ExitMode, type ExitReason, type SoldPart, type StrategyId, type StrategyParams, type StrategyStats } from "../sim/strategies.ts";
+import { runStrategy, STRATEGY_IDS, strategyStats, type ExitMode, type ExitReason, type SoldPart, type StrategyId, type StrategyParams, type StrategyStats, type Trade } from "../sim/strategies.ts";
+import { createGapMarks, type GapMark } from "./gapMarks.ts";
 import { mayHaveImage } from "./images.ts";
 
 // The "En paralelo" tab of Compras: the experimental ways to buy (src/sim/strategies.ts) on the
@@ -35,6 +36,7 @@ export type ParallelCell = {
   reason: ExitReason | null;
   sold: { at: string; levelPct: number }[]; // ladder and window exits: parts sold on the way
   returnPct: number | null; // closed: final; open: as if sold now
+  gap: GapMark | null; // a hole in the data could have changed it: shown, left out of the summary
 };
 export type ParallelRow = {
   watchId: number;
@@ -51,9 +53,17 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 const soldParts = (parts: SoldPart[]): ParallelCell["sold"] => parts.map((x) => ({ at: iso(x.at), levelPct: x.levelPct }));
 
 export function createParallel(db: Db, getConfig: () => Config) {
+  const gapMarks = createGapMarks(db.raw);
   return {
-    list(f: ParallelFilters, now = Date.now()): { params: StrategyParams; exit: ExitMode; summary: Record<StrategyId, StrategyStats>; rows: ParallelRow[] } {
+    list(f: ParallelFilters, now = Date.now()): {
+      params: StrategyParams;
+      exit: ExitMode;
+      summary: Record<StrategyId, StrategyStats>;
+      leftOut: Record<StrategyId, number>; // trades a hole in the data could have changed
+      rows: ParallelRow[];
+    } {
       const config = getConfig();
+      const marks = gapMarks.load();
       const params = strategyParams(config);
       const where: string[] = [];
       const args: SQLInputValue[] = [];
@@ -105,16 +115,21 @@ export function createParallel(db: Db, getConfig: () => Config) {
         return { r, row, input: toWatchInput(row), snaps: snapsOf(row.token_address) };
       });
 
+      const counted: Record<StrategyId, Trade[]> = { at_proposal: [], lateral: [] };
+      const leftOut: Record<StrategyId, number> = { at_proposal: 0, lateral: 0 };
       const out = watches.map(({ r, row, input, snaps }): ParallelRow => {
         const cells = {} as Record<StrategyId, ParallelCell>;
         for (const id of STRATEGY_IDS) {
           const t = runStrategy(id, input, snaps, now, params, f.exit);
+          const gap = marks.trade(Number(r.id), id, f.exit);
+          if (gap === null) counted[id].push(t);
+          else leftOut[id]++;
           cells[id] =
             t.status === "closed"
-              ? { status: "closed", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: iso(t.exit.at), reason: t.exit.reason, sold: soldParts(t.exit.sold), returnPct: t.exit.returnPct }
+              ? { status: "closed", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: iso(t.exit.at), reason: t.exit.reason, sold: soldParts(t.exit.sold), returnPct: t.exit.returnPct, gap }
               : t.status === "open"
-                ? { status: "open", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: null, reason: null, sold: soldParts(t.sold ?? []), returnPct: t.returnPct }
-                : { status: t.status, entryAt: null, entryMarketPrice: null, exitAt: null, reason: null, sold: [], returnPct: null };
+                ? { status: "open", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: null, reason: null, sold: soldParts(t.sold ?? []), returnPct: t.returnPct, gap }
+                : { status: t.status, entryAt: null, entryMarketPrice: null, exitAt: null, reason: null, sold: [], returnPct: null, gap };
         }
         return {
           watchId: Number(r.id),
@@ -128,7 +143,8 @@ export function createParallel(db: Db, getConfig: () => Config) {
         };
       });
 
-      return { params, exit: f.exit, summary: compareStrategies(watches, now, params, f.exit), rows: out };
+      const summary = { at_proposal: strategyStats(counted.at_proposal), lateral: strategyStats(counted.lateral) };
+      return { params, exit: f.exit, summary, leftOut, rows: out };
     },
   };
 }

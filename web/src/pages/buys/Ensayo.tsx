@@ -5,6 +5,7 @@ import { signTone } from "../../components/Tabs.tsx";
 import { TokenAvatar } from "../../components/TokenAvatar.tsx";
 import { ago, dateTime, int, pct, sol, time } from "../../format.ts";
 import { tag } from "../../theme.ts";
+import { gapNote } from "../../gap.ts";
 
 // Compras → Ensayo: the executor (service memecoin-exec) following the official buys as if with real
 // money, priced with real Jupiter quotes, but with no wallet: nothing is signed or sent. Read-only.
@@ -71,6 +72,7 @@ function Position({ p, currentPlan }: { p: ExecPosition; currentPlan: string | n
               ${p.symbol ?? "?"}
             </Link>
             <span className="text-sm text-mute">{status}</span>
+            {p.gap !== null && <span className="text-xs text-mute">{gapNote(p.gap)}</span>}
           </div>
         </div>
         <Cell label="coste" value={sol(p.costSol)} />
@@ -101,7 +103,7 @@ function Totals({ d }: { d: ExecAnswer }) {
   const stats = [
     {
       label: "cartera",
-      value: sol(bankroll === null ? null : bankroll + t.pnlSol, false, false),
+      value: sol(bankroll === null ? null : bankroll + t.walletPnlSol, false, false),
       unit: true,
       note: `empezó con ${sol(bankroll)} · libre ${sol(t.freeSol)}`,
     },
@@ -110,7 +112,7 @@ function Totals({ d }: { d: ExecAnswer }) {
       value: sol(t.pnlSol, true, false),
       unit: true,
       tone: signTone(t.pnlSol),
-      note: `${pct(t.investedSol > 0 ? (t.pnlSol / t.investedSol) * 100 : null)} sobre ${sol(t.investedSol)} en ${int(t.open + t.closed)} ${t.open + t.closed === 1 ? "compra" : "compras"} · abiertas al último precio`,
+      note: `${pct(t.investedSol > 0 ? (t.pnlSol / t.investedSol) * 100 : null)} sobre ${sol(t.investedSol)} en ${int(t.open + t.closed)} ${t.open + t.closed === 1 ? "compra" : "compras"} · abiertas al último precio${t.leftOut > 0 ? ` · ${int(t.leftOut)} sin contar por el apagón` : ""}`,
     },
     {
       label: "cerradas",

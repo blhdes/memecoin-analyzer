@@ -1,0 +1,16 @@
+# Memecoin Analyzer: finds holes in the 5-min snapshots (power cuts, the tower off) and marks the
+# results they could have changed, so they stop counting (scripts/gap-effects.ts). Started by
+# memecoin-gaps.timer every 15 min. Install once (on the tower):
+#   systemctl --user link ~/memecoin-analyzer/deploy/memecoin-gaps.service ~/memecoin-analyzer/deploy/memecoin-gaps.timer
+#   systemctl --user enable --now memecoin-gaps.timer
+
+[Unit]
+Description=Memecoin Analyzer: results a data hole could have changed
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/memecoin-analyzer
+ExecStart=%h/.local/share/fnm/aliases/default/bin/node scripts/gap-effects.ts
+Environment=NODE_ENV=production
+NoNewPrivileges=yes
+TimeoutStartSec=14min

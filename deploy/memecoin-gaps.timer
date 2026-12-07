@@ -1,0 +1,12 @@
+# Runs memecoin-gaps.service every 15 min, and 5 min after the tower starts (a power cut ends there).
+
+[Unit]
+Description=Memecoin Analyzer: check data holes every 15 min
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
