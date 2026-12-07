@@ -20,6 +20,7 @@ import { createDiscover, registerDelivery5 } from "./discover.ts";
 import { createLearning } from "../learning/train.ts";
 import { registerLearning, tokenLearning } from "./learning.ts";
 import { createSettings } from "./settings.ts";
+import { registerExec } from "./exec.ts";
 import { registerDelivery4 } from "./trades.ts";
 
 // Phase 8: the personal web panel. A separate service from the bot: if the panel breaks, the bot
@@ -246,6 +247,7 @@ function main(): void {
   registerDelivery3(app, { settings, db });
   // Manual simulator + the experimental "En paralelo" tab of Compras (neither is official).
   registerDelivery4(app, { db, getConfig: settings.get });
+  registerExec(app, { db }); // Compras → Ensayo (read-only)
   // Any token by hand: DexScreener search + "Analizar" (never official).
   registerDelivery5(app, discover);
   // Stars ⭐, affinity and suggested weights (never official until applied by hand in Ajustes).

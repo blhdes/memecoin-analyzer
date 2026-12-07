@@ -77,5 +77,12 @@ export function money(n: number | null | undefined, signed = true): string {
   return `${signed ? (n > 0 ? "+" : n < 0 ? "−" : "") : ""}${s} $`;
 }
 
+/** SOL with two to four decimals, unsigned by default: "0,10 SOL", "−0,0312 SOL" (never split from its unit). */
+export function sol(n: number | null | undefined, signed = false, unit = true): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "·";
+  const s = Math.abs(n).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  return `${signed ? (n > 0 ? "+" : n < 0 ? "−" : "") : ""}${s}${unit ? "\u00a0SOL" : ""}`;
+}
+
 /** A fee or setting in %, up to two decimals and unsigned: "1,75 %". */
 export const feePct = (n: number): string => `${n.toLocaleString("es-ES", { maximumFractionDigits: 2 })} %`;

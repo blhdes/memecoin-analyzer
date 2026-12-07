@@ -377,6 +377,58 @@ export type ParallelRow = {
 };
 export type ParallelAnswer = { params: StrategyParams; exit: ExitMode; summary: Record<StrategyId, StrategyStats>; rows: ParallelRow[] };
 
+// Compras → Ensayo: the executor's positions with real Jupiter quotes (src/web/exec.ts). Copied by
+// hand: that file uses Node types the panel doesn't load.
+export type ExecPlan = {
+  exit: "simple" | "ladder";
+  take_profit_pct: number;
+  stop_loss_pct: number;
+  ladder: { at_pct: number; sell_pct: number }[];
+  max_hold_hours: number;
+};
+export type ExecFill = {
+  at: string;
+  side: "buy" | "sell";
+  reason: string | null;
+  sol: number;
+  sharePct: number;
+  returnPct: number | null;
+  impactPct: number | null;
+  feeBps: number | null;
+  router: string | null;
+};
+export type ExecPosition = {
+  id: number;
+  address: string;
+  symbol: string | null;
+  image: boolean;
+  openedAt: string;
+  status: "open" | "closed";
+  closedAt: string | null;
+  closeReason: "take_profit" | "stop_loss" | "time" | "no_route" | null;
+  costSol: number;
+  soldSol: number;
+  leftPct: number;
+  valueSol: number | null;
+  pnlSol: number | null;
+  pnlPct: number | null;
+  peakPct: number | null;
+  lowPct: number | null;
+  checkedAt: string | null;
+  plan: ExecPlan;
+  fills: ExecFill[];
+};
+export type ExecAnswer = {
+  settings: { mode: "ensayo"; size_sol: number; max_open: number; max_loss_sol: number; check_seconds: number; plan: ExecPlan } | null;
+  settingsError: string | null;
+  watching: boolean;
+  lastCheckAt: string | null;
+  loss: { sinceAt: string | null; pnlSol: number; stoppedAt: string | null };
+  totals: { open: number; closed: number; investedSol: number; pnlSol: number; closedPnlSol: number; winRatePct: number | null };
+  positions: ExecPosition[];
+  skips: { at: string; address: string; symbol: string | null; reason: string }[];
+};
+
 // Delivery 5: any token by hand (not official).
 export type FoundToken = {
   address: string;
@@ -460,6 +512,7 @@ export const api = {
   sell: (id: number, part: "half" | "all") => call<{ ok: true }>(`/api/trades/${id}/sell`, { method: "POST", body: JSON.stringify({ part }) }),
   cancelOrder: (id: number) => call<{ ok: true }>(`/api/trades/${id}/cancel`, { method: "POST", body: "{}" }),
   parallel: (q: ParallelQuery) => call<ParallelAnswer>(`/api/parallel?${query(q)}`),
+  exec: () => call<ExecAnswer>("/api/exec"),
   searchExternal: (q: string) => call<{ results: FoundToken[] }>(`/api/search/external?${query({ q })}`),
   preview: (address: string) => call<TokenPreview>(`/api/token/${address}/preview`),
   analyze: (address: string) => call<{ ok: true; request: AnalysisRequest }>(`/api/token/${address}/analyze`, { method: "POST", body: "{}" }),
