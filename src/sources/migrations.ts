@@ -15,7 +15,34 @@ const MigrationSchema = z.object({
 
 export type Migration = { mint: string; signature: string; pool: string | undefined; at: Date };
 
-export function connectMigrations(onMigration: (m: Migration) => void, onStatus: (up: boolean) => void = () => {}) {
+// Token creations (data only, 2026-12-08, src/birth/): every new pump.fun token, ~0.7 a second.
+// Same socket (PumpPortal allows several subscriptions on one connection). They never refresh the
+// silence watchdog below, so a migration feed that dies quietly is still noticed as before.
+const CreationSchema = z.object({
+  txType: z.literal("create"),
+  mint: z.string().min(32),
+  traderPublicKey: z.string().min(32), // the creator
+  initialBuy: z.number().optional(), // tokens the creator bought inside the creation transaction
+  solAmount: z.number().optional(), // SOL the creator paid for them
+  bondingCurveKey: z.string().min(32).optional(),
+  is_mayhem_mode: z.boolean().optional(),
+});
+
+export type Creation = {
+  mint: string;
+  creator: string;
+  initialBuyTokens: number | undefined;
+  initialBuySol: number | undefined;
+  bondingCurve: string | undefined;
+  mayhem: boolean | undefined;
+  at: Date;
+};
+
+export function connectMigrations(
+  onMigration: (m: Migration) => void,
+  onStatus: (up: boolean) => void = () => {},
+  onCreation?: (c: Creation) => void,
+) {
   let ws: WebSocket | undefined;
   let stopped = false;
   let retryMs = 1000;
@@ -37,20 +64,42 @@ export function connectMigrations(onMigration: (m: Migration) => void, onStatus:
       retryMs = 1000;
       lastMessageAt = Date.now();
       ws?.send(JSON.stringify({ method: "subscribeMigration" }));
+      if (onCreation !== undefined) ws?.send(JSON.stringify({ method: "subscribeNewToken" }));
       console.log("[migrations] connected to PumpPortal");
       if (wasDown) onStatus(true);
       wasDown = false;
     });
 
     ws.addEventListener("message", (event) => {
-      lastMessageAt = Date.now();
       let data: unknown;
       try {
         data = JSON.parse(String(event.data));
       } catch (err) {
+        lastMessageAt = Date.now();
         console.error("[migrations] message is not JSON, skipped:", err);
         return;
       }
+      if (onCreation !== undefined) {
+        const created = CreationSchema.safeParse(data);
+        if (created.success) {
+          const c = created.data;
+          try {
+            onCreation({
+              mint: c.mint,
+              creator: c.traderPublicKey,
+              initialBuyTokens: c.initialBuy,
+              initialBuySol: c.solAmount,
+              bondingCurve: c.bondingCurveKey,
+              mayhem: c.is_mayhem_mode,
+              at: new Date(),
+            });
+          } catch (err) {
+            console.error("[migrations] storing a token creation failed (data only, the feed goes on):", err);
+          }
+          return; // creations don't count as "the migration feed is alive"
+        }
+      }
+      lastMessageAt = Date.now();
       // The first message is a subscription ack, not a migration: ignore anything else too.
       const parsed = MigrationSchema.safeParse(data);
       if (!parsed.success) return;

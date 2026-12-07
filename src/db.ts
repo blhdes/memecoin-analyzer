@@ -6,6 +6,7 @@ import type { ScoreResult } from "./analysis/score.ts";
 import type { SecurityResult, TopHolder } from "./analysis/security.ts";
 import type { EventData, EventType } from "./events.ts";
 import type { EntryCheck, EntrySnapshot } from "./sim/entry.ts";
+import { BIRTH_SCHEMA } from "./birth/births.ts";
 import { EXEC_SCHEMA } from "./executor/schema.ts";
 import { GAPS_SCHEMA } from "./sim/gaps.ts";
 import { LEARNING_SCHEMA } from "./learning/stars.ts";
@@ -370,6 +371,7 @@ export function openDb(path: string) {
   db.exec(LEARNING_SCHEMA);
   db.exec(EXEC_SCHEMA); // the executor writes these; the bot relays exec_events, the panel reads positions
   db.exec(GAPS_SCHEMA); // holes in the snapshots and the results they changed (scripts/gap-effects.ts writes, the panel reads)
+  db.exec(BIRTH_SCHEMA); // data only: token creations + birth rows (src/birth/, scripts/birth-curves.ts), read by the lab
   addMissingColumns(db);
 
   const insertMigration = db.prepare(

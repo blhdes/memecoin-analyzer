@@ -1,0 +1,7 @@
+{
+  "id": "mas-compras-30-60",
+  "description": "Más compras que ventas en la última hora (lo que premia la puntuación hoy), a los 30 o 60 min.",
+  "frozen_at": "2026-12-08T00:00:00Z",
+  "ages_min": [30, 60],
+  "when": [{ "feature": "buy_share_h1", "op": ">", "value": 0.5 }]
+}

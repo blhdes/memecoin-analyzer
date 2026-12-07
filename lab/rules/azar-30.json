@@ -1,0 +1,6 @@
+{
+  "id": "azar-30",
+  "description": "Control de cordura: comprar cualquier token activo a los 30 min. Debe dar lo mismo que el azar.",
+  "frozen_at": "2026-12-08T00:00:00Z",
+  "ages_min": [30]
+}

@@ -1,0 +1,12 @@
+# Runs memecoin-births.service every 5 min, and 3 min after the tower starts.
+
+[Unit]
+Description=Memecoin Analyzer: bonding-curve history every 5 min
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

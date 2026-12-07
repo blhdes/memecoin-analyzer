@@ -1,0 +1,7 @@
+{
+  "id": "creador-en-serie",
+  "description": "Creador en serie: lanzó 5 o más tokens en las 24 h anteriores, a los 30 o 60 min (se espera que vaya peor).",
+  "frozen_at": "2026-12-08T00:00:00Z",
+  "ages_min": [30, 60],
+  "when": [{ "feature": "creator_launches_24h", "op": ">=", "value": 5 }]
+}

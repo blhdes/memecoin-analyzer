@@ -1,0 +1,16 @@
+# Memecoin Analyzer: birth certificates, part 2 (data only). Reads each migrated token's
+# bonding-curve history from Solana's public RPC into token_births (scripts/birth-curves.ts).
+# Started by memecoin-births.timer every 5 min. Install once (on the tower):
+#   systemctl --user link ~/memecoin-analyzer/deploy/memecoin-births.service ~/memecoin-analyzer/deploy/memecoin-births.timer
+#   systemctl --user enable --now memecoin-births.timer
+
+[Unit]
+Description=Memecoin Analyzer: bonding-curve history of migrated tokens
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/memecoin-analyzer
+ExecStart=%h/.local/share/fnm/aliases/default/bin/node scripts/birth-curves.ts
+Environment=NODE_ENV=production
+NoNewPrivileges=yes
+TimeoutStartSec=4min30s

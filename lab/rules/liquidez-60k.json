@@ -1,0 +1,7 @@
+{
+  "id": "liquidez-60k",
+  "description": "Bolsa grande (60.000 $ o más): el carril lento, a los 30, 60 o 120 min.",
+  "frozen_at": "2026-12-08T00:00:00Z",
+  "ages_min": [30, 60, 120],
+  "when": [{ "feature": "liquidity_usd", "op": ">=", "value": 60000 }]
+}

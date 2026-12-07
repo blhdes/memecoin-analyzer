@@ -5,6 +5,7 @@ import { fetchDexPaid, fetchMarkets } from "./sources/dexscreener.ts";
 import { health } from "./health.ts";
 import { connectMigrations } from "./sources/migrations.ts";
 import { createObserver } from "./sim/observe.ts";
+import { createBirthRecorder } from "./birth/births.ts";
 
 // Phase 2: detection. Every migration is stored once; then, every few minutes, all watched
 // tokens get a market snapshot. Liquidity is the cheap first filter: drained pools die here,
@@ -51,18 +52,21 @@ export function hasTraction(prev: LastSnapshot, now: Market, growth: number): bo
 export function startDetection(config: Config, db: Db, onRound: (c: Candidate[]) => Promise<void>) {
   const d = config.detection;
   const observer = createObserver(db); // data only: prices of dead/expired tokens that had traction
+  const births = createBirthRecorder(db.raw); // data only: creations + birth row of each migration (src/birth/)
   let checking = false;
 
   const feed = connectMigrations(
     (m) => {
       if (db.insertMigration(m.mint, m.signature, m.at)) {
         console.log(`[detection] migration ${m.mint} (pool ${m.pool ?? "unknown"})`);
+        births.onMigration(m.mint, m.at, m.pool);
       }
     },
     (up) => {
       db.logEvent(up ? "source_up" : "source_down", undefined, { source: "pumpportal" });
       health.connection(up);
     },
+    (c) => births.onCreation(c),
   );
 
   async function check(): Promise<void> {
@@ -175,6 +179,7 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
     stop(): void {
       clearInterval(timer);
       feed.stop();
+      births.stop();
     },
   };
 }

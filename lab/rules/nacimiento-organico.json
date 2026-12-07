@@ -1,0 +1,10 @@
+{
+  "id": "nacimiento-organico",
+  "description": "Nacimiento limpio: tardó 10 min o más en graduar y nadie compró en el mismo bloque de la creación, a los 30 o 60 min.",
+  "frozen_at": "2026-12-08T00:00:00Z",
+  "ages_min": [30, 60],
+  "when": [
+    { "feature": "seconds_to_graduate", "op": ">=", "value": 600 },
+    { "feature": "create_slot_txs", "op": "<=", "value": 1 }
+  ]
+}
