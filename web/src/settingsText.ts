@@ -60,6 +60,7 @@ export const TEXT: Record<string, { label: string; help?: string; unit?: string 
   "entry.max_liquidity_drop_pct": { label: "Caída máxima de liquidez", unit: "%", help: "Dentro de la ventana." },
   "entry.max_holder_sell_pct": { label: "Venta máxima de una ballena", unit: "%", help: "Un holder del top 10 que venda más que esto bloquea la compra." },
   "entry.fee_pct": { label: "Comisión simulada", unit: "%", help: "Jupiter + pool. El impacto de precio se suma aparte." },
+  "entry.priority_fee_usd": { label: "Tarifa de prioridad simulada", unit: "$", help: "Fija, en cada compra y en cada venta (≈ 0,003 SOL). Con compras pequeñas pesa mucho: se cuenta como % de la compra." },
 
   "strategies.take_profit_pct": { label: "Salida simple: vender al ganar", unit: "%", help: "Orden fija: se vende todo justo a ese nivel." },
   "strategies.stop_loss_pct": { label: "Salida: cortar al perder", unit: "%", help: "Para las tres salidas. Se mira cada 5 min: si cae de golpe, se vende más abajo." },
@@ -78,6 +79,7 @@ export const TEXT: Record<string, { label: string; help?: string; unit?: string 
 
   "simulation.buy_usd": { label: "Tamaño de cada compra", unit: "$" },
   "simulation.max_buys_per_block": { label: "Compras simuladas por bloque", help: "Cada candidato del bloque, con su puesto, hasta este número." },
+  "simulation.trial_since": { label: "Inicio de la prueba", help: "Fecha y hora (UTC, formato 2026-12-07T16:00:00Z). El periodo «Prueba» del panel cuenta desde aquí." },
 
   "filters.min_liquidity_usd": { label: "Liquidez mínima de un candidato", unit: "$" },
   "filters.max_age_hours": { label: "Edad máxima de un candidato", unit: "h" },

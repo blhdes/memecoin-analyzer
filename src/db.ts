@@ -125,6 +125,20 @@ CREATE TABLE IF NOT EXISTS saved_lists (
   created_at     TEXT NOT NULL
 );
 
+-- Test week (2026-12-07): 1-minute candles from GeckoTerminal for every wait, from 1 h before the
+-- proposal to 6 h after it (src/sim/archive.ts), so the detailed view and exit replays don't depend
+-- on GeckoTerminal still having them. t = unix seconds (candle start), USD.
+CREATE TABLE IF NOT EXISTS candles_1m (
+  token_address  TEXT NOT NULL,
+  t              INTEGER NOT NULL,
+  open           REAL NOT NULL,
+  high           REAL NOT NULL,
+  low            REAL NOT NULL,
+  close          REAL NOT NULL,
+  volume_usd     REAL,
+  PRIMARY KEY (token_address, t)
+);
+
 CREATE TABLE IF NOT EXISTS bot_state (
   key            TEXT PRIMARY KEY,
   value          TEXT NOT NULL
@@ -168,6 +182,8 @@ const ADDED_COLUMNS: [table: string, column: string, definition: string][] = [
   ["entry_watch", "holders_at", "TEXT"], // when holders_json was taken
   ["entry_watch", "last_big_sell_at", "TEXT"], // last time a top-10 holder was seen selling big
   ["entry_watch", "whales_exited_pp", "REAL"], // top-10 share lost since the security check (points)
+  ["entry_watch", "score_json_at_start", "TEXT"], // the score parts as they were at the proposal (they get recomputed later)
+  ["entry_watch", "candles_archived_at", "TEXT"], // when its 1-min candles were saved (src/sim/archive.ts)
   // Phase 8: web panel
   ["tokens", "image_url", "TEXT"], // from the metadata; '' = the metadata has no image
   ["saved_tokens", "saved_price_usd", "REAL"], // price when it was saved ("since you saved it")
@@ -473,8 +489,9 @@ export function openDb(path: string) {
 
   const insertEvent = db.prepare("INSERT INTO events (at, type, token_address, data_json) VALUES (?, ?, ?, ?)");
   const openWatch = db.prepare(
-    `INSERT OR IGNORE INTO entry_watch (token_address, block_id, kind, rank, started_at, deadline, start_price_usd)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO entry_watch (token_address, block_id, kind, rank, started_at, deadline, start_price_usd, score_json_at_start)
+     VALUES (?, ?, ?, ?, ?, ?, ?,
+       (SELECT score_json FROM analyses WHERE token_address = ? AND score_json IS NOT NULL ORDER BY id DESC LIMIT 1))`,
   );
   const hasActiveWatch = db.prepare(
     "SELECT 1 FROM entry_watch WHERE token_address = ? AND status IN ('waiting', 'bought') LIMIT 1",
@@ -720,7 +737,7 @@ export function openDb(path: string) {
       if (kind === "control" && hasActiveWatch.get(address) !== undefined) return false;
       const price = (lastSnapshot.get(address) as LastSnapshot | undefined)?.price_usd ?? null;
       const deadline = new Date(at.getTime() + maxWaitHours * 3600_000).toISOString();
-      return Number(openWatch.run(address, blockId, kind, rank, at.toISOString(), deadline, price).changes) > 0;
+      return Number(openWatch.run(address, blockId, kind, rank, at.toISOString(), deadline, price, address).changes) > 0;
     },
     waitingEntries(): WaitingEntry[] {
       return waitingEntries.all() as WaitingEntry[];

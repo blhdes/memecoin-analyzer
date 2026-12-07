@@ -26,6 +26,7 @@ function strategyText(id: StrategyId, p: StrategyParams): { name: string; how: s
 const KIND: { id: ParallelQuery["kind"]; label: string }[] = [
   { id: "all", label: "Todos los puestos" },
   { id: "chosen", label: "Solo elegidos" },
+  { id: "control", label: "Solo control (el azar)" },
 ];
 const EXIT: { id: ExitMode; label: string }[] = [
   { id: "window", label: "Ventana 3 h" },
@@ -49,6 +50,7 @@ function exitText(exit: ExitMode, p: StrategyParams): string {
 }
 
 const PERIOD: { id: ParallelQuery["period"]; label: string }[] = [
+  { id: "trial", label: "Prueba" },
   { id: "24h", label: "24 h" },
   { id: "7d", label: "7 días" },
   { id: "all", label: "Todo" },
@@ -135,7 +137,7 @@ function Outcome({ c, p, exit }: { c: ParallelCell; p: StrategyParams; exit: Exi
 }
 
 export function Parallel() {
-  const [q, setQ] = useState<ParallelQuery>({ kind: "all", period: "7d", exit: "window" });
+  const [q, setQ] = useState<ParallelQuery>({ kind: "all", period: "trial", exit: "window" });
   const [data, setData] = useState<ParallelAnswer | null>(null);
 
   useEffect(() => {

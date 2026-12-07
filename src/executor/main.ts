@@ -95,6 +95,9 @@ function createStore(db: DatabaseSync) {
 
 function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) {
   const store = createStore(db);
+  const priorityLamports = Math.round(config.priority_fee_sol * 1e9);
+  /** What a sale really brings back: Jupiter's quote minus the priority fee of the transaction. */
+  const net = (out: bigint): bigint => (out > BigInt(priorityLamports) ? out - BigInt(priorityLamports) : 0n);
   const noRouteSince = new Map<number, number>();
 
   const newBuys = db.prepare(
@@ -167,7 +170,7 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
         skip(buyId, address, "límite de pérdida alcanzado");
       } else if (open >= config.max_open) {
         skip(buyId, address, `ya hay ${config.max_open} abiertas`);
-      } else if (config.bankroll_sol * 1e9 + Number(cashFlows.get()?.flow ?? 0) < config.size_sol * 1e9) {
+      } else if (config.bankroll_sol * 1e9 + Number(cashFlows.get()?.flow ?? 0) < config.size_sol * 1e9 + priorityLamports) {
         skip(buyId, address, `sin saldo libre en la cartera simulada (${sol(config.bankroll_sol * 1e9 + Number(cashFlows.get()?.flow ?? 0))} SOL)`);
       } else {
         const lamports = BigInt(Math.round(config.size_sol * 1e9));
@@ -176,11 +179,12 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
           if (q.outAmount <= 0n) throw new NoRouteError("quote gives 0 tokens");
           const now = new Date().toISOString();
           const plan = planOf(config);
-          const r = insertPosition.run(buyId, address, now, Number(lamports), q.outAmount.toString(), q.outAmount.toString(), JSON.stringify(plan));
-          insertFill.run(r.lastInsertRowid, now, "buy", null, q.outAmount.toString(), Number(lamports), null, q.priceImpactPct, q.feeBps, q.router);
+          const cost = Number(lamports) + priorityLamports; // what the buy really takes from the wallet
+          const r = insertPosition.run(buyId, address, now, cost, q.outAmount.toString(), q.outAmount.toString(), JSON.stringify(plan));
+          insertFill.run(r.lastInsertRowid, now, "buy", null, q.outAmount.toString(), cost, null, q.priceImpactPct, q.feeBps, q.router);
           const impact = q.priceImpactPct === null ? "?" : `${Math.abs(q.priceImpactPct).toLocaleString("es-ES", { maximumFractionDigits: 2 })} %`;
           const fee = q.feeBps === null ? "?" : `${(q.feeBps / 100).toLocaleString("es-ES")} %`;
-          store.event(`🧪 <b>Ensayo · compra</b> ${store.name(address)}\n${sol(lamports)} SOL · impacto ${impact} · comisión Jupiter ${fee} · ruta ${escapeHtml(q.router ?? "?")}`);
+          store.event(`🧪 <b>Ensayo · compra</b> ${store.name(address)}\n${sol(lamports)} SOL + ${sol(priorityLamports)} de prioridad · impacto ${impact} · comisión Jupiter ${fee} · ruta ${escapeHtml(q.router ?? "?")}`);
         } catch (err) {
           if (err instanceof NoRouteError) {
             skip(buyId, address, "Jupiter no tiene ruta para comprarlo");
@@ -252,22 +256,23 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
         return;
       }
       const now = Date.now();
-      const d = decide(state, plan, q.outAmount, now);
+      const value = net(q.outAmount); // selling now would also pay the priority fee
+      const d = decide(state, plan, value, now);
       const peak = Math.max(row.peak_return_pct ?? d.returnPct, d.returnPct);
       const low = Math.min(row.low_return_pct ?? d.returnPct, d.returnPct);
       row.peak_return_pct = peak;
       row.low_return_pct = low;
       row.trail_top_pct = d.trailTopPct;
       state = { ...state, trailTopPct: d.trailTopPct };
-      mark.run(Number(q.outAmount), new Date(now).toISOString(), peak, low, d.trailTopPct, row.id);
+      mark.run(Number(value), new Date(now).toISOString(), peak, low, d.trailTopPct, row.id);
       if (d.action === "hold") return;
 
-      let out = q.outAmount;
+      let out = value;
       let extra = { impact: q.priceImpactPct, feeBps: q.feeBps, router: q.router };
       if (d.tokens !== state.tokenLeft) {
         try {
           const part = await jupiter.sellQuote(row.token_address, d.tokens);
-          out = part.outAmount;
+          out = net(part.outAmount);
           extra = { impact: part.priceImpactPct, feeBps: part.feeBps, router: part.router };
         } catch (err) {
           console.error(`[exec] quoting a partial sale of position ${row.id} failed, retrying next round:`, err);
@@ -325,7 +330,7 @@ async function main(): Promise<void> {
     store.set("loss_since", new Date().toISOString());
   }
   store.event(
-    `🧪 <b>Ejecutor en marcha · modo ensayo</b>\nPrecios y rutas reales de Jupiter; no hay cartera y nada se firma ni se envía.\nCartera simulada de ${sol(config.bankroll_sol * 1e9)} SOL · ${sol(config.size_sol * 1e9)} SOL por compra oficial · máx. ${config.max_open} abiertas · para a −${sol(config.max_loss_sol * 1e9)} SOL\n${planText(planOf(config))}${apiKey === undefined ? "\n(sin clave de Jupiter: precios cada ~2 s como mucho)" : ""}`,
+    `🧪 <b>Ejecutor en marcha · modo ensayo</b>\nPrecios y rutas reales de Jupiter; no hay cartera y nada se firma ni se envía.\nCartera simulada de ${sol(config.bankroll_sol * 1e9)} SOL · ${sol(config.size_sol * 1e9)} SOL por compra oficial + ${sol(config.priority_fee_sol * 1e9)} SOL de prioridad por operación · máx. ${config.max_open} abiertas · para a −${sol(config.max_loss_sol * 1e9)} SOL\n${planText(planOf(config))}${apiKey === undefined ? "\n(sin clave de Jupiter: precios cada ~2 s como mucho)" : ""}`,
   );
 
   let stopping = false;

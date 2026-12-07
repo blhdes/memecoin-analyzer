@@ -46,7 +46,7 @@ export type ExecPositionView = {
 };
 export type ExecSkipView = { at: string; address: string; symbol: string | null; reason: string };
 export type ExecAnswer = {
-  settings: Pick<ExecConfig, "mode" | "bankroll_sol" | "size_sol" | "max_open" | "max_loss_sol" | "check_seconds"> & { plan: ExitPlan } | null;
+  settings: Pick<ExecConfig, "mode" | "bankroll_sol" | "size_sol" | "max_open" | "max_loss_sol" | "check_seconds" | "priority_fee_sol"> & { plan: ExitPlan } | null;
   settingsError: string | null;
   watching: boolean;
   lastCheckAt: string | null;
@@ -59,13 +59,13 @@ export type ExecAnswer = {
 function readSettings(): { settings: ExecAnswer["settings"]; error: string | null } {
   try {
     const c = loadExecConfig();
-    const { mode, bankroll_sol, size_sol, max_open, max_loss_sol, check_seconds, exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours, window } = c;
+    const { mode, bankroll_sol, size_sol, max_open, max_loss_sol, check_seconds, priority_fee_sol, exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours, window } = c;
     // Same as planOf() in the executor: a window plan's time limit is window.hours.
     const plan: ExitPlan =
       exit === "window"
         ? { exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours: window.hours, window }
         : { exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours };
-    return { settings: { mode, bankroll_sol, size_sol, max_open, max_loss_sol, check_seconds, plan }, error: null };
+    return { settings: { mode, bankroll_sol, size_sol, max_open, max_loss_sol, check_seconds, priority_fee_sol, plan }, error: null };
   } catch (err) {
     console.error("[web] can't read executor.json:", err);
     return { settings: null, error: err instanceof Error ? err.message : String(err) };

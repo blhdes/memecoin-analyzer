@@ -11,6 +11,7 @@ proposals:
 simulation:
   buy_usd: 5                  # simulated buy size, 1–10 USD
   max_buys_per_block: 10      # every block candidate is simulated with its rank, up to this many
+  trial_since: "2026-12-07T16:00:00Z"  # start of the frozen test week ("Prueba" in the panel); compare results only from here
 
 # Entry rule ("buy before the pump"). All conditions must hold at the same time.
 entry:
@@ -22,6 +23,7 @@ entry:
   max_liquidity_drop_pct: 10  # the pool may not shrink more than this inside the window
   max_holder_sell_pct: 50     # a top-10 holder selling more than this since the last check blocks the buy
   fee_pct: 1.75               # simulated fees (Jupiter 0.5 % new tokens + pool ~1.25 %); price impact is added on top
+  priority_fee_usd: 0.19      # fixed Solana priority fee per buy and per sell (~0.003 SOL); with 5 $ buys that's ~3.8 % a side
 
 # EXPERIMENTAL, NOT OFFICIAL: the only official buys are the entry rule's ("lateral"). Buying right at
 # the proposal is simulated in parallel on the same waits (chosen + block peers), with the same size,

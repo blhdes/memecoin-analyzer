@@ -1,4 +1,4 @@
-import type { Config } from "./config.ts";
+import { simFeePct, type Config } from "./config.ts";
 import type { Db } from "./db.ts";
 import type { Texts } from "./i18n/es.ts";
 import type { GroupStats } from "./sim/metrics.ts";
@@ -113,7 +113,7 @@ export async function buildBriefing(config: Config, db: Db, t: Texts, startedAt:
   if (sections.has("comparisons")) {
     const rows = db.watchRows();
     const c = computeComparisons(rows, pointsFor(db, rows.map((r) => r.token_address)), now.getTime(),
-      config.briefing.horizon_hours * HOUR, config.entry.fee_pct);
+      config.briefing.horizon_hours * HOUR, simFeePct(config));
     out.push([
       t.compTitle(config.briefing.horizon_hours),
       `<i>${t.compAlgorithm}</i>`,

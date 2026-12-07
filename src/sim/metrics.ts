@@ -1,4 +1,4 @@
-import type { Config } from "../config.ts";
+import { simFeePct, type Config } from "../config.ts";
 import type { Snap, StrategyId, StrategyParams, StrategyStats, WatchInput } from "./strategies.ts";
 import { compareStrategies } from "./strategies.ts";
 import type { Performance, PricePoint } from "./tracker.ts";
@@ -128,7 +128,7 @@ export function strategyParams(config: Config): StrategyParams {
   return {
     ...config.strategies,
     max_wait_hours: config.entry.max_wait_hours,
-    fee_pct: config.entry.fee_pct,
+    fee_pct: simFeePct(config),
     size_usd: config.simulation.buy_usd,
   };
 }

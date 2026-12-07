@@ -11,13 +11,20 @@ import { mayHaveImage } from "./images.ts";
 // for refining the rule and the analysis.
 
 export const ParallelFilters = z.object({
-  kind: z.enum(["all", "chosen"]).catch("all"),
-  period: z.enum(["24h", "7d", "all"]).catch("7d"),
+  kind: z.enum(["all", "chosen", "control"]).catch("all"),
+  period: z.enum(["trial", "24h", "7d", "all"]).catch("trial"), // trial = since simulation.trial_since
   exit: z.enum(["simple", "ladder", "window"]).catch("window"),
 });
 export type ParallelFilters = z.infer<typeof ParallelFilters>;
 
 const PERIOD_MS = { "24h": 24 * 3_600_000, "7d": 7 * 24 * 3_600_000, all: null } as const;
+
+/** Start of a period filter, or null for everything. "trial" = the current test week. */
+export function periodStart(period: "trial" | keyof typeof PERIOD_MS, config: Config, now: number): number | null {
+  if (period === "trial") return Date.parse(config.simulation.trial_since);
+  const ms = PERIOD_MS[period];
+  return ms === null ? null : now - ms;
+}
 const LIMIT = 300;
 
 export type ParallelCell = {
@@ -46,15 +53,17 @@ const soldParts = (parts: SoldPart[]): ParallelCell["sold"] => parts.map((x) => 
 export function createParallel(db: Db, getConfig: () => Config) {
   return {
     list(f: ParallelFilters, now = Date.now()): { params: StrategyParams; exit: ExitMode; summary: Record<StrategyId, StrategyStats>; rows: ParallelRow[] } {
-      const params = strategyParams(getConfig());
+      const config = getConfig();
+      const params = strategyParams(config);
       const where: string[] = [];
       const args: SQLInputValue[] = [];
-      const since = PERIOD_MS[f.period];
+      const since = periodStart(f.period, config, now);
       if (since !== null) {
         where.push("w.started_at >= ?");
-        args.push(iso(now - since));
+        args.push(iso(since));
       }
       if (f.kind === "chosen") where.push("w.kind = 'chosen'");
+      if (f.kind === "control") where.push("w.kind = 'control'");
       const rows = db.raw
         .prepare(
           `SELECT w.id, w.token_address, w.block_id, w.kind, w.rank, w.started_at, w.start_price_usd, w.status,

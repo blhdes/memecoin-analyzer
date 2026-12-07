@@ -355,7 +355,7 @@ export type TradeTotals = { open: number; pending: number; closed: number; inves
 export type TokenTrades = { trades: Trade[]; quote: Quote | null; feePct: number; defaultSizeUsd: number };
 export type BuyRequest = { mode: "now"; sizeUsd: number } | { mode: "limit"; sizeUsd: number; dropPct: number; validHours: 1 | 6 | 24 };
 export type { ExitMode, StrategyId, StrategyParams, StrategyStats };
-export type ParallelQuery = { kind: "all" | "chosen"; period: Period; exit: ExitMode };
+export type ParallelQuery = { kind: "all" | "chosen" | "control"; period: Period | "trial"; exit: ExitMode };
 export type ParallelCell = {
   status: "waiting" | "no_entry" | "open" | "closed";
   entryAt: string | null;
@@ -420,7 +420,7 @@ export type ExecPosition = {
   fills: ExecFill[];
 };
 export type ExecAnswer = {
-  settings: { mode: "ensayo"; bankroll_sol: number; size_sol: number; max_open: number; max_loss_sol: number; check_seconds: number; plan: ExecPlan } | null;
+  settings: { mode: "ensayo"; bankroll_sol: number; size_sol: number; max_open: number; max_loss_sol: number; check_seconds: number; priority_fee_sol?: number; plan: ExecPlan } | null;
   settingsError: string | null;
   watching: boolean;
   lastCheckAt: string | null;
@@ -470,10 +470,42 @@ export type LearningAnswer = {
 const query = (params: Record<string, string>): string => new URLSearchParams(params).toString();
 const listPath = (name: string): string => `/api/lists/${encodeURIComponent(name)}`;
 
+// Compras → Detalle (src/web/detail.ts). Copied by hand: that file uses Node types the panel doesn't load.
+export type DetailQuery = { kind: "all" | "chosen" | "control"; period: Period | "trial" };
+type DetailExit = { status: "waiting" | "no_entry" | "open" | "closed"; returnPct: number | null; reason: "take_profit" | "stop_loss" | "time" | "peak" | null };
+export type DetailRow = {
+  watchId: number;
+  address: string;
+  symbol: string | null;
+  image: boolean;
+  kind: "chosen" | "control";
+  rank: number | null;
+  score: number | null;
+  proposedAt: string;
+  minutesFromMigration: number | null;
+  at: { price: number | null; marketCap: number | null; liquidity: number | null; volumeM5: number | null; volumeH1: number | null; buysM5: number | null; sellsM5: number | null };
+  next3h: {
+    done: boolean;
+    source: "1m" | "5m" | null;
+    peakPct: number | null;
+    peakMarketCap: number | null;
+    minutesToPeak: number | null;
+    lowPct: number | null;
+    first: "up50" | "down30" | null;
+    minutesToUp50: number | null;
+    endPct: number | null;
+    endMarketCap: number | null;
+  };
+  rule: { status: "waiting" | "bought" | "no_entry"; minutesAfter: number | null; vsProposalPct: number | null; marketCap: number | null };
+  window: { lateral: DetailExit; atProposal: DetailExit };
+};
+export type DetailAnswer = { since: string | null; trialSince: string; rows: DetailRow[] };
+export const detailCsvUrl = (q: DetailQuery): string => `/api/sim/detail.csv?${new URLSearchParams(q).toString()}`;
+
 export type Candle = { time: number; open: number; high: number; low: number; close: number; volume: number };
 export type CandlesAnswer =
-  | { source: "geckoterminal"; tf: string; cached: boolean; candles: Candle[] }
-  | { source: "snapshots"; points: { at: string; price: number }[]; note?: string };
+  | { source: "geckoterminal"; tf: string; cached: boolean; archived?: boolean; candles: Candle[]; supply?: number | null }
+  | { source: "snapshots"; points: { at: string; price: number }[]; note?: string; supply?: number | null };
 
 export const api = {
   session: () => call<{ ok: true }>("/api/session"),
@@ -487,6 +519,7 @@ export const api = {
   search: (q: string) => call<{ results: SearchResult[] }>(`/api/search?q=${encodeURIComponent(q)}`),
   token: (address: string) => call<TokenDetail>(`/api/token/${address}`),
   candles: (address: string, tf: string) => call<CandlesAnswer>(`/api/token/${address}/candles?tf=${tf}`),
+  detail: (q: DetailQuery) => call<DetailAnswer>(`/api/sim/detail?${new URLSearchParams(q).toString()}`),
   save: (address: string, list = "general") =>
     call<{ ok: true; lists: string[] }>(`/api/token/${address}/save`, { method: "POST", body: JSON.stringify({ list }) }),
   unsave: (address: string, list = "general") =>

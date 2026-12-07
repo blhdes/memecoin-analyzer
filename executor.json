@@ -23,6 +23,7 @@
     "trail_pct": 15
   },
   "check_seconds": 10,
+  "priority_fee_sol": 0.003,
   "slippage_bps": 1500,
   "database": "data/analyzer.db"
 }

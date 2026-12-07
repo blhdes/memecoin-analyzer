@@ -9,6 +9,7 @@ import { health } from "./health.ts";
 import { installLogRedaction } from "./redact.ts";
 import { escapeHtml } from "./telegram/messages.ts";
 import { startProposals } from "./proposals.ts";
+import { createArchiver } from "./sim/archive.ts";
 import { processEntries } from "./sim/entry.ts";
 import { createManual, processManualOrders } from "./sim/manual.ts";
 import { formatManualFill } from "./telegram/messages.ts";
@@ -71,6 +72,7 @@ async function main(): Promise<void> {
   // The score is recomputed every round because market data changes.
   const manual = createManual(db.raw); // manual simulator (panel): its limit orders fill here
   const symbolOf = db.raw.prepare("SELECT symbol FROM tokens WHERE address = ?");
+  const archiver = createArchiver(db); // 1-min candles of every wait, for the test week's detailed view
   const detection = startDetection(config, db, async (candidates) => {
     if (candidates.length > 0) {
       console.log(`[main] candidates: ${candidates.map((c) => `${c.symbol} (${c.reason})`).join(", ")}`);
@@ -89,6 +91,7 @@ async function main(): Promise<void> {
         return bot.sendHtml(formatManualFill(trade, typeof symbol === "string" ? symbol : null, t));
       },
     );
+    await archiver.run();
   });
   // Analyses asked for by hand from the panel (any token, never official).
   const manualAnalysis = startManualAnalysis(config, db);

@@ -11,14 +11,17 @@ import {
 } from "lightweight-charts";
 import { useEffect, useRef, useState } from "react";
 import { api, type CandlesAnswer } from "../api.ts";
-import { madridOffsetSeconds, price } from "../format.ts";
+import { capUsd, madridOffsetSeconds, price } from "../format.ts";
 import { isDark, themeColors } from "../theme.ts";
 
 // Candles from GeckoTerminal drawn with Lightweight Charts (TradingView's open library), plus our own
 // marks: migration, proposal, simulated buy, DEX paid. Falls back to our 5-min snapshots as a line.
+// "1 min" uses our saved copy when GeckoTerminal no longer has it (test week, src/sim/archive.ts).
+// Price or market cap: pump.fun supply is fixed, so market cap = price × (market cap / price).
 
 export type Mark = { at: string; label: string; tone: "accent" | "mute" | "up" | "down" };
 const TF = [
+  { id: "1m", label: "1 min", seconds: 60 },
   { id: "5m", label: "5 min", seconds: 300 },
   { id: "1h", label: "1 h", seconds: 3600 },
   { id: "1d", label: "1 día", seconds: 86400 },
@@ -30,6 +33,7 @@ const local = (unix: number): UTCTimestamp => (unix + madridOffsetSeconds(unix))
 export function CandleChart({ address, marks, refPrice }: { address: string; marks: Mark[]; refPrice: number | null }) {
   const box = useRef<HTMLDivElement>(null);
   const [tf, setTf] = useState<TfId>("5m");
+  const [unit, setUnit] = useState<"price" | "cap">("price");
   const [answer, setAnswer] = useState<CandlesAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,7 +58,12 @@ export function CandleChart({ address, marks, refPrice }: { address: string; mar
       timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
       crosshair: { vertLine: { color: c.mute }, horzLine: { color: c.mute } },
     });
-    const priceFormat = { type: "custom" as const, formatter: (p: number) => (Math.abs(p) < 1e-15 ? "0" : price(p).replace(" $", "")), minMove: 1e-12 }; // ~0 is float noise for 0
+    const supply = answer.supply ?? null;
+    const k = unit === "cap" && supply !== null ? supply : 1; // price → market cap
+    const priceFormat =
+      k === 1
+        ? { type: "custom" as const, formatter: (p: number) => (Math.abs(p) < 1e-15 ? "0" : price(p).replace(" $", "")), minMove: 1e-12 } // ~0 is float noise for 0
+        : { type: "custom" as const, formatter: (n: number) => capUsd(n), minMove: 1 };
 
     let times: number[] = [];
     let step = 300;
@@ -73,11 +82,11 @@ export function CandleChart({ address, marks, refPrice }: { address: string; mar
     if (answer.source === "geckoterminal") {
       step = TF.find((t) => t.id === tf)?.seconds ?? 300;
       times = answer.candles.map((k) => k.time);
-      series.setData(answer.candles.map((k) => ({ time: local(k.time), open: k.open, high: k.high, low: k.low, close: k.close })));
+      series.setData(answer.candles.map((c) => ({ time: local(c.time), open: c.open * k, high: c.high * k, low: c.low * k, close: c.close * k })));
     } else {
       const seen = new Set<number>();
       const points = answer.points
-        .map((p) => ({ unix: Math.floor(Date.parse(p.at) / 1000), price: p.price }))
+        .map((p) => ({ unix: Math.floor(Date.parse(p.at) / 1000), price: p.price * k }))
         .filter((p) => (seen.has(p.unix) ? false : (seen.add(p.unix), true)));
       times = points.map((p) => p.unix);
       step = 1;
@@ -96,11 +105,13 @@ export function CandleChart({ address, marks, refPrice }: { address: string; mar
     }
     createSeriesMarkers(series, markers);
     if (refPrice !== null) {
-      series.createPriceLine({ price: refPrice, color: c.accent, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: "al proponer" });
+      series.createPriceLine({ price: refPrice * k, color: c.accent, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: "al proponer" });
     }
     chart.timeScale().fitContent();
     return () => chart.remove();
-  }, [answer, marks, refPrice, tf]);
+  }, [answer, marks, refPrice, tf, unit]);
+
+  const canCap = (answer?.supply ?? null) !== null;
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -111,10 +122,22 @@ export function CandleChart({ address, marks, refPrice }: { address: string; mar
               {t.label}
             </button>
           ))}
+          {canCap && (
+            <>
+              <span aria-hidden="true" className="self-center text-mute">·</span>
+              {(["price", "cap"] as const).map((u) => (
+                <button key={u} type="button" onClick={() => setUnit(u)} className={`min-h-11 cursor-pointer ${unit === u ? "underline underline-offset-4" : "text-mute"}`}>
+                  {u === "price" ? "Precio" : "Capitalización"}
+                </button>
+              ))}
+            </>
+          )}
         </div>
         <span className="flex items-center gap-1.5 text-mute">
           {answer?.source === "snapshots" ? (
             "Nuestras fotos de precio (GeckoTerminal no respondió)"
+          ) : answer?.archived === true ? (
+            "Copia guardada de GeckoTerminal (1 min)"
           ) : (
             <>
               <img src="/logos/geckoterminal.png" alt="" width={16} height={16} className="rounded-[4px]" />
@@ -125,7 +148,7 @@ export function CandleChart({ address, marks, refPrice }: { address: string; mar
         </span>
       </div>
       {error !== null && <p className="text-down">{error}</p>}
-      <div ref={box} className="h-80 w-full" aria-label="Gráfico de precio" role="img" />
+      <div ref={box} className="h-80 w-full" aria-label={unit === "cap" && canCap ? "Gráfico de capitalización" : "Gráfico de precio"} role="img" />
     </div>
   );
 }

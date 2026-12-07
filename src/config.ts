@@ -14,6 +14,8 @@ export const ConfigSchema = z.object({
   simulation: z.object({
     buy_usd: z.number().min(1).max(10),
     max_buys_per_block: z.number().int().min(1).max(30),
+    // Start of the current frozen test week ("Prueba" in the panel): results are judged from here.
+    trial_since: z.string().refine((s) => Number.isFinite(Date.parse(s)), "must be a date, e.g. 2026-12-07T16:00:00Z"),
   }),
   detection: z.object({
     first_check_minutes: z.number().int().min(1).max(60),
@@ -29,6 +31,7 @@ export const ConfigSchema = z.object({
     max_liquidity_drop_pct: z.number().min(0).max(100),
     max_holder_sell_pct: z.number().min(0).max(100),
     fee_pct: z.number().min(0).max(10),
+    priority_fee_usd: z.number().min(0).max(5),
   }),
   strategies: z.object({
     take_profit_pct: z.number().min(5).max(1000),
@@ -111,6 +114,15 @@ const EnvSchema = z.object({
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
+
+/**
+ * Simulated cost per side, in % of the buy: the percentage fees plus the fixed Solana priority fee
+ * (a set amount per transaction, so it weighs more on small buys). Used for every simulated buy and
+ * sell, so the simulator matches what a real 0.1 SOL trade would pay.
+ */
+export function simFeePct(config: Config): number {
+  return config.entry.fee_pct + (config.entry.priority_fee_usd / config.simulation.buy_usd) * 100;
+}
 export type Env = z.infer<typeof EnvSchema>;
 
 export function loadConfig(path = "config.yaml"): Config {

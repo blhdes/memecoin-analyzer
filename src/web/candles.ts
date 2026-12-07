@@ -5,6 +5,7 @@ import { z } from "zod";
 // answer is cached and we stay well below that.
 
 export const TIMEFRAMES = {
+  "1m": { path: "minute", aggregate: 1, limit: 1000, ttlMs: 60_000 }, // last ~16 h (older: our saved copy, src/sim/archive.ts)
   "5m": { path: "minute", aggregate: 5, limit: 288, ttlMs: 60_000 }, // last 24 h
   "1h": { path: "hour", aggregate: 1, limit: 168, ttlMs: 5 * 60_000 }, // last 7 days
   "1d": { path: "day", aggregate: 1, limit: 180, ttlMs: 30 * 60_000 }, // last ~6 months (saved tokens)

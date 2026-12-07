@@ -21,6 +21,7 @@ import { createLearning } from "../learning/train.ts";
 import { registerLearning, tokenLearning } from "./learning.ts";
 import { createSettings } from "./settings.ts";
 import { registerExec } from "./exec.ts";
+import { registerDetail } from "./detail.ts";
 import { registerDelivery4 } from "./trades.ts";
 
 // Phase 8: the personal web panel. A separate service from the bot: if the panel breaks, the bot
@@ -220,6 +221,16 @@ function main(): void {
     return c.body(new Uint8Array(image));
   });
 
+  // Market cap / price: pump.fun tokens have a fixed supply, so the chart can show market cap too.
+  const supplyOf = db.raw.prepare(
+    `SELECT market_cap_usd / price_usd AS s FROM price_snapshots
+     WHERE token_address = ? AND market_cap_usd > 0 AND price_usd > 0 ORDER BY taken_at DESC LIMIT 1`,
+  );
+  // The test week's saved 1-min candles (src/sim/archive.ts): GeckoTerminal drops them after ~16 h.
+  const savedMinutes = db.raw.prepare(
+    "SELECT t, open, high, low, close, volume_usd FROM candles_1m WHERE token_address = ? ORDER BY t",
+  );
+
   app.get("/api/token/:address/candles", async (c) => {
     const address = Address.safeParse(c.req.param("address"));
     if (!address.success) return c.json({ error: "address" }, 400);
@@ -227,14 +238,28 @@ function main(): void {
     const detail = q.token(address.data);
     if (detail === undefined) return c.json({ error: "unknown" }, 404);
     const pool = detail.token.pair_address;
-    const snapshots = (): { source: "snapshots"; points: { at: string; price: number }[] } => ({
+    const s = Number(supplyOf.get(address.data)?.s);
+    const supply = Number.isFinite(s) && s > 0 ? s : null;
+    const snapshots = (): { source: "snapshots"; points: { at: string; price: number }[]; supply: number | null } => ({
       source: "snapshots",
       points: q.snapshots(address.data),
+      supply,
     });
+    if (tf === "1m") {
+      const saved = savedMinutes.all(address.data).map((r) => ({
+        time: Number(r.t),
+        open: Number(r.open),
+        high: Number(r.high),
+        low: Number(r.low),
+        close: Number(r.close),
+        volume: Number(r.volume_usd ?? 0),
+      }));
+      if (saved.length > 0) return c.json({ source: "geckoterminal", tf, cached: true, archived: true, candles: saved, supply });
+    }
     if (typeof pool !== "string") return c.json({ ...snapshots(), note: "no pool yet" });
     try {
       const { candles, cached } = await fetchCandles(pool, tf);
-      return c.json({ source: "geckoterminal", tf, cached, candles });
+      return c.json({ source: "geckoterminal", tf, cached, archived: false, candles, supply });
     } catch (err) {
       console.error(`[web] candles failed for ${address.data}, using our snapshots:`, err);
       return c.json({ ...snapshots(), note: String(err) });
@@ -247,6 +272,7 @@ function main(): void {
   registerDelivery3(app, { settings, db });
   // Manual simulator + the experimental "En paralelo" tab of Compras (neither is official).
   registerDelivery4(app, { db, getConfig: settings.get });
+  registerDetail(app, { db, getConfig: settings.get }); // Compras → Detalle (test week)
   registerExec(app, { db }); // Compras → Ensayo (read-only)
   // Any token by hand: DexScreener search + "Analizar" (never official).
   registerDelivery5(app, discover);

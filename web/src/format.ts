@@ -13,6 +13,15 @@ export function usd(n: number | null | undefined): string {
   return `${Math.round(n).toLocaleString("es-ES", { useGrouping: "always" })} $`;
 }
 
+/** Market caps and other big amounts, short: 45,3 k$ / 1,25 M$. */
+export function capUsd(n: number | null | undefined): string {
+  if (n === null || n === undefined || !Number.isFinite(n)) return "·";
+  const f = (v: number, d: number): string => v.toLocaleString("es-ES", { maximumFractionDigits: d });
+  if (Math.abs(n) >= 1e6) return `${f(n / 1e6, 2)} M$`;
+  if (Math.abs(n) >= 1e3) return `${f(n / 1e3, 1)} k$`;
+  return `${f(n, 0)} $`;
+}
+
 export function int(n: number | null | undefined): string {
   if (n === null || n === undefined || !Number.isFinite(n)) return "·";
   return Math.round(n).toLocaleString("es-ES", { useGrouping: "always" });

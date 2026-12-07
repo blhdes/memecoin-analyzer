@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { ScoreInput } from "../analysis/scoreFormula.ts";
-import type { Config } from "../config.ts";
+import { simFeePct, type Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { computeComparisons, type Comparisons } from "../sim/metrics.ts";
 import { performance, type PricePoint } from "../sim/tracker.ts";
@@ -114,7 +114,7 @@ export function createAnalysis(raw: DatabaseSync, db: Db, getConfig: () => Confi
       const horizonMs = config.briefing.horizon_hours * HOUR;
       return {
         horizonHours: config.briefing.horizon_hours,
-        comparisons: computeComparisons(rows, points, now, horizonMs, config.entry.fee_pct),
+        comparisons: computeComparisons(rows, points, now, horizonMs, simFeePct(config)),
       };
     },
 

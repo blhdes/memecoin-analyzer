@@ -1,6 +1,6 @@
 import type { SecurityResult, TopHolder } from "../analysis/security.ts";
 import { topHolders } from "../analysis/security.ts";
-import type { Config } from "../config.ts";
+import { simFeePct, type Config } from "../config.ts";
 import type { Db, WaitingEntry } from "../db.ts";
 import type { Texts } from "../i18n/es.ts";
 import { health } from "../health.ts";
@@ -152,7 +152,8 @@ export async function processEntries(
     const last = snaps.at(-1);
     if (last === undefined) continue;
     const size = config.simulation.buy_usd;
-    const fill = simulatedFill(last.price, last.liquidity, size, rules.fee_pct);
+    const feePct = simFeePct(config); // % fees + the fixed priority fee, as a share of this buy
+    const fill = simulatedFill(last.price, last.liquidity, size, feePct);
     db.insertSimBuy({
       watchId: watch.id,
       address: watch.token_address,
@@ -163,7 +164,7 @@ export async function processEntries(
       marketPrice: last.price,
       entryPrice: fill.price,
       sizeUsd: size,
-      feePct: rules.fee_pct,
+      feePct,
       impactPct: fill.impactPct,
     });
     db.closeEntry(watch.id, "bought", null, now);
@@ -182,7 +183,7 @@ export async function processEntries(
 
     // Only the chosen token is announced; the other buys stay in the event log.
     if (watch.kind !== "chosen") continue;
-    await send(formatSimBuy(watch, last.price, fill, size, rules.fee_pct, check, now, t), watch.token_address).catch(
+    await send(formatSimBuy(watch, last.price, fill, size, feePct, check, now, t), watch.token_address).catch(
       (err: unknown) => console.error(`[entry] ${label}: bought, but the Telegram message failed:`, err),
     );
   }

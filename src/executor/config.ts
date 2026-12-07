@@ -37,6 +37,11 @@ export type ExecConfig = {
   window: WindowSettings;
   /** How often open positions are priced (each one is a Jupiter quote). */
   check_seconds: number;
+  /**
+   * Solana priority fee paid on every transaction (each buy and each sell), in SOL. Jupiter's quotes
+   * don't include it; with 0.1 SOL buys, 0.003 SOL is ~3 % a side. Counted in "ensayo" as if paid.
+   */
+  priority_fee_sol: number;
   /** Max slippage for the real swaps (not used in "ensayo"). */
   slippage_bps: number;
   database: string;
@@ -113,6 +118,7 @@ export function loadExecConfig(path = "executor.json"): ExecConfig {
     max_hold_hours: num(o, "max_hold_hours", 0.1, 168),
     window,
     check_seconds: num(o, "check_seconds", 3, 300),
+    priority_fee_sol: num(o, "priority_fee_sol", 0, 0.05),
     slippage_bps: num(o, "slippage_bps", 10, 5000),
     database: o.database,
   };

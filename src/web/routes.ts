@@ -1,6 +1,6 @@
 import type { Hono } from "hono";
 import { z } from "zod";
-import type { Config } from "../config.ts";
+import { simFeePct, type Config } from "../config.ts";
 import { createAnalysis, FunnelPeriod, WhatIfPeriod } from "./analysis.ts";
 import type { Db } from "../db.ts";
 import { BlocksFilters, createBlocks } from "./blocks.ts";
@@ -26,7 +26,7 @@ const LIST_ERRORS: Record<ListError, { status: 400 | 404 | 409; text: string }> 
 export function registerDelivery2(app: Hono, deps: { getConfig: () => Config; db: Db; q: ReturnType<typeof openQueries> }): void {
   const { getConfig, db, q } = deps;
   const config = getConfig(); // only for what can't change from the panel (the database path)
-  const buys = createBuys(db.raw, () => getConfig().entry.fee_pct);
+  const buys = createBuys(db.raw, () => simFeePct(getConfig()));
   const blocks = createBlocks(db.raw);
   const saved = createSaved(db.raw);
   const status = createStatus(db.raw, { dbPath: config.database.path, getConfig });
