@@ -92,14 +92,20 @@ function Position({ p, currentPlan }: { p: ExecPosition; currentPlan: string | n
 function Totals({ d }: { d: ExecAnswer }) {
   const t = d.totals;
   const max = d.settings?.max_loss_sol ?? null;
+  const bankroll = d.settings?.bankroll_sol ?? null;
   const stats = [
-    { label: "invertido", value: sol(t.investedSol, false, false), unit: true, note: `${int(t.open + t.closed)} ${t.open + t.closed === 1 ? "compra" : "compras"}` },
+    {
+      label: "cartera",
+      value: sol(bankroll === null ? null : bankroll + t.pnlSol, false, false),
+      unit: true,
+      note: `empezó con ${sol(bankroll)} · libre ${sol(t.freeSol)}`,
+    },
     {
       label: "resultado",
       value: sol(t.pnlSol, true, false),
       unit: true,
       tone: signTone(t.pnlSol),
-      note: `${pct(t.investedSol > 0 ? (t.pnlSol / t.investedSol) * 100 : null)} · abiertas al último precio`,
+      note: `${pct(t.investedSol > 0 ? (t.pnlSol / t.investedSol) * 100 : null)} sobre ${sol(t.investedSol)} en ${int(t.open + t.closed)} ${t.open + t.closed === 1 ? "compra" : "compras"} · abiertas al último precio`,
     },
     {
       label: "cerradas",
@@ -174,7 +180,7 @@ export function Ensayo() {
         </p>
         {s !== null && (
           <p className="m-0 text-sm">
-            {sol(s.size_sol)} por compra · máx. {int(s.max_open)} abiertas · deja de comprar a −{sol(s.max_loss_sol)} · {currentPlan} · mira el precio cada {int(s.check_seconds)} s. Se cambia en <code>executor.json</code>; cada posición sigue con la salida con la que abrió.
+            Cartera simulada de {sol(s.bankroll_sol)} · {sol(s.size_sol)} por compra · máx. {int(s.max_open)} abiertas · deja de comprar a −{sol(s.max_loss_sol)} · {currentPlan} · mira el precio cada {int(s.check_seconds)} s. Se cambia en <code>executor.json</code>; cada posición sigue con la salida con la que abrió.
           </p>
         )}
         {data.settingsError !== null && <p className="m-0 text-sm text-down">No se pudo leer executor.json: {data.settingsError}</p>}

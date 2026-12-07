@@ -46,12 +46,12 @@ export type ExecPositionView = {
 };
 export type ExecSkipView = { at: string; address: string; symbol: string | null; reason: string };
 export type ExecAnswer = {
-  settings: Pick<ExecConfig, "mode" | "size_sol" | "max_open" | "max_loss_sol" | "check_seconds"> & { plan: ExitPlan } | null;
+  settings: Pick<ExecConfig, "mode" | "bankroll_sol" | "size_sol" | "max_open" | "max_loss_sol" | "check_seconds"> & { plan: ExitPlan } | null;
   settingsError: string | null;
   watching: boolean;
   lastCheckAt: string | null;
   loss: { sinceAt: string | null; pnlSol: number; stoppedAt: string | null };
-  totals: { open: number; closed: number; investedSol: number; pnlSol: number; closedPnlSol: number; winRatePct: number | null };
+  totals: { open: number; closed: number; investedSol: number; pnlSol: number; closedPnlSol: number; winRatePct: number | null; freeSol: number | null };
   positions: ExecPositionView[];
   skips: ExecSkipView[];
 };
@@ -59,8 +59,8 @@ export type ExecAnswer = {
 function readSettings(): { settings: ExecAnswer["settings"]; error: string | null } {
   try {
     const c = loadExecConfig();
-    const { mode, size_sol, max_open, max_loss_sol, check_seconds, exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours } = c;
-    return { settings: { mode, size_sol, max_open, max_loss_sol, check_seconds, plan: { exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours } }, error: null };
+    const { mode, bankroll_sol, size_sol, max_open, max_loss_sol, check_seconds, exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours } = c;
+    return { settings: { mode, bankroll_sol, size_sol, max_open, max_loss_sol, check_seconds, plan: { exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours } }, error: null };
   } catch (err) {
     console.error("[web] can't read executor.json:", err);
     return { settings: null, error: err instanceof Error ? err.message : String(err) };
@@ -84,6 +84,7 @@ export function createExecView(db: DatabaseSync) {
      ORDER BY s.at DESC LIMIT 50`,
   );
   const state = db.prepare("SELECT key, value FROM exec_state");
+  const cashFlows = db.prepare(`SELECT COALESCE(SUM(CASE WHEN side = 'sell' THEN lamports ELSE -lamports END), 0) AS flow FROM exec_fills`);
   const lastCheck = db.prepare("SELECT MAX(last_checked_at) AS at FROM exec_positions WHERE status = 'open'");
 
   return {
@@ -163,6 +164,7 @@ export function createExecView(db: DatabaseSync) {
           pnlSol: out.reduce((s, p) => s + (p.pnlSol ?? 0), 0),
           closedPnlSol: closed.reduce((s, p) => s + (p.pnlSol ?? 0), 0),
           winRatePct: closed.length === 0 ? null : (closed.filter((p) => (p.pnlSol ?? 0) > 0).length / closed.length) * 100,
+          freeSol: settings === null ? null : settings.bankroll_sol + Number(cashFlows.get()?.flow ?? 0) / LAMPORTS,
         },
         positions: out,
         skips: skips.all().map((s) => ({

@@ -419,12 +419,12 @@ export type ExecPosition = {
   fills: ExecFill[];
 };
 export type ExecAnswer = {
-  settings: { mode: "ensayo"; size_sol: number; max_open: number; max_loss_sol: number; check_seconds: number; plan: ExecPlan } | null;
+  settings: { mode: "ensayo"; bankroll_sol: number; size_sol: number; max_open: number; max_loss_sol: number; check_seconds: number; plan: ExecPlan } | null;
   settingsError: string | null;
   watching: boolean;
   lastCheckAt: string | null;
   loss: { sinceAt: string | null; pnlSol: number; stoppedAt: string | null };
-  totals: { open: number; closed: number; investedSol: number; pnlSol: number; closedPnlSol: number; winRatePct: number | null };
+  totals: { open: number; closed: number; investedSol: number; pnlSol: number; closedPnlSol: number; winRatePct: number | null; freeSol: number | null };
   positions: ExecPosition[];
   skips: { at: string; address: string; symbol: string | null; reason: string }[];
 };

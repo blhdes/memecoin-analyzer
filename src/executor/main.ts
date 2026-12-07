@@ -109,6 +109,10 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
     "UPDATE exec_positions SET token_left = ?, steps_done = ?, status = ?, closed_at = ?, close_reason = ? WHERE id = ?",
   );
   const soldSoFar = db.prepare("SELECT COALESCE(SUM(lamports), 0) AS l FROM exec_fills WHERE position_id = ? AND side = 'sell'");
+  // Free SOL in the simulated wallet: what it started with, minus every buy, plus every sell.
+  const cashFlows = db.prepare(
+    `SELECT COALESCE(SUM(CASE WHEN side = 'sell' THEN lamports ELSE -lamports END), 0) AS flow FROM exec_fills`,
+  );
   const pnlSince = db.prepare(
     `SELECT COALESCE(SUM(
        (SELECT COALESCE(SUM(lamports), 0) FROM exec_fills f WHERE f.position_id = p.id AND f.side = 'sell')
@@ -150,6 +154,8 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
         skip(buyId, address, "límite de pérdida alcanzado");
       } else if (open >= config.max_open) {
         skip(buyId, address, `ya hay ${config.max_open} abiertas`);
+      } else if (config.bankroll_sol * 1e9 + Number(cashFlows.get()?.flow ?? 0) < config.size_sol * 1e9) {
+        skip(buyId, address, `sin saldo libre en la cartera simulada (${sol(config.bankroll_sol * 1e9 + Number(cashFlows.get()?.flow ?? 0))} SOL)`);
       } else {
         const lamports = BigInt(Math.round(config.size_sol * 1e9));
         try {
@@ -300,7 +306,7 @@ async function main(): Promise<void> {
     store.set("loss_since", new Date().toISOString());
   }
   store.event(
-    `🧪 <b>Ejecutor en marcha · modo ensayo</b>\nPrecios y rutas reales de Jupiter; no hay cartera y nada se firma ni se envía.\n${sol(config.size_sol * 1e9)} SOL por compra oficial · máx. ${config.max_open} abiertas · para a −${sol(config.max_loss_sol * 1e9)} SOL\n${planText(planOf(config))}${apiKey === undefined ? "\n(sin clave de Jupiter: precios cada ~2 s como mucho)" : ""}`,
+    `🧪 <b>Ejecutor en marcha · modo ensayo</b>\nPrecios y rutas reales de Jupiter; no hay cartera y nada se firma ni se envía.\nCartera simulada de ${sol(config.bankroll_sol * 1e9)} SOL · ${sol(config.size_sol * 1e9)} SOL por compra oficial · máx. ${config.max_open} abiertas · para a −${sol(config.max_loss_sol * 1e9)} SOL\n${planText(planOf(config))}${apiKey === undefined ? "\n(sin clave de Jupiter: precios cada ~2 s como mucho)" : ""}`,
   );
 
   let stopping = false;

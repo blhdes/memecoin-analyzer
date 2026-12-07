@@ -8,6 +8,8 @@ export type LadderStep = { at_pct: number; sell_pct: number };
 export type ExecConfig = {
   /** "ensayo": real Jupiter prices and routes, nothing signed or sent. "real" is not built yet. */
   mode: "ensayo";
+  /** The (simulated) wallet: a buy needs this much free SOL, counting what open positions hold and what sells brought back. */
+  bankroll_sol: number;
   /** SOL spent on each official buy. */
   size_sol: number;
   /** Positions open at the same time; more official buys are skipped. */
@@ -69,9 +71,13 @@ export function loadExecConfig(path = "executor.json"): ExecConfig {
     }
   }
 
+  const bankroll = num(o, "bankroll_sol", 0.01, 1000);
+  const size = num(o, "size_sol", 0.001, 10);
+  if (size > bankroll) throw new Error('executor.json: "size_sol" can\'t be more than "bankroll_sol"');
   return {
     mode: "ensayo",
-    size_sol: num(o, "size_sol", 0.001, 10),
+    bankroll_sol: bankroll,
+    size_sol: size,
     max_open: num(o, "max_open", 1, 20),
     max_loss_sol: num(o, "max_loss_sol", 0.001, 100),
     exit: o.exit,
