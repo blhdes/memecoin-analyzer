@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "wouter";
 import { api, type ExitMode, type ParallelAnswer, type ParallelCell, type ParallelQuery, type StrategyId, type StrategyParams, type StrategyStats } from "../../api.ts";
+import { ladderSteps } from "../../../../src/sim/strategies.ts";
 import { signTone, Tabs } from "../../components/Tabs.tsx";
 import { TokenAvatar } from "../../components/TokenAvatar.tsx";
 import { dateTime, feePct, int, money, pct, time } from "../../format.ts";
@@ -38,7 +39,7 @@ const EXIT: { id: ExitMode; label: string }[] = [
 /** How the chosen exit works, in one sentence. */
 function exitText(exit: ExitMode, p: StrategyParams): string {
   return exit === "ladder"
-    ? `vende el ${p.ladder_first_sell_pct} % a +${p.ladder_first_pct} % y el resto a +${p.ladder_second_pct} % (órdenes fijas), corta lo que quede a −${p.stop_loss_pct} % (se ve cada 5 min, puede vender bastante más abajo) o lo vende a las ${p.max_hold_hours} h`
+    ? `${ladderSteps(p).map((st, i, all) => `${i === all.length - 1 && i > 0 ? "el resto" : `el ${Math.round(st.share * 100)} %`} a +${st.levelPct} %`).join(", ")} (órdenes fijas); corta lo que quede a −${p.stop_loss_pct} % (se ve cada 5 min, puede vender bastante más abajo) o lo vende a las ${p.max_hold_hours} h`
     : `+${p.take_profit_pct} % (orden fija), −${p.stop_loss_pct} % (se ve cada 5 min, puede vender bastante más abajo) o a las ${p.max_hold_hours} h`;
 }
 
@@ -63,7 +64,8 @@ function Cell({ label, children }: { label: string; children: ReactNode }) {
 function closedText(s: StrategyStats, exit: ExitMode, p: StrategyParams): string {
   if (s.closed === 0) return "·";
   if (exit === "simple") return `${int(s.takeProfit)} objetivo · ${int(s.stopLoss)} corte · ${int(s.timeExit)} tiempo`;
-  return `${int(s.firstSold)} vendieron a +${p.ladder_first_pct} % · ${int(s.takeProfit)} todo a +${p.ladder_second_pct} % · ${int(s.stopLoss)} corte · ${int(s.timeExit)} tiempo`;
+  const steps = ladderSteps(p);
+  return `${int(s.firstSold)} llegaron a +${steps[0]?.levelPct ?? 0} % · ${int(s.takeProfit)} todo vendido · ${int(s.stopLoss)} corte · ${int(s.timeExit)} tiempo`;
 }
 
 function SummaryRow({ id, s, p, exit }: { id: StrategyId; s: StrategyStats; p: StrategyParams; exit: ExitMode }) {
@@ -102,10 +104,10 @@ function SummaryRow({ id, s, p, exit }: { id: StrategyId; s: StrategyStats; p: S
 }
 
 function outcomeText(c: ParallelCell, p: StrategyParams, exit: ExitMode): string {
-  const first = c.firstSoldAt === null ? "" : `${p.ladder_first_sell_pct} % a +${p.ladder_first_pct} % a las ${time(c.firstSoldAt)} · `;
+  const first = c.sold.map((x) => `+${x.levelPct} % ${time(x.at)} · `).join("");
   if (c.status === "open") return `${first}abierta · compra ${time(c.entryAt)}`;
   if (c.reason === "take_profit") {
-    return exit === "ladder" ? `${first}resto a +${p.ladder_second_pct} % a las ${time(c.exitAt)}` : `+${p.take_profit_pct} % a las ${time(c.exitAt)}`;
+    return exit === "ladder" ? `${first}todo vendido` : `+${p.take_profit_pct} % a las ${time(c.exitAt)}`;
   }
   if (c.reason === "stop_loss") return `${first}corte a las ${time(c.exitAt)}`;
   return `${first}vendida a las ${p.max_hold_hours} h`;

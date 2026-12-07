@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { strategyParams, toWatchInput, type WatchRow } from "../sim/metrics.ts";
-import { compareStrategies, runStrategy, STRATEGY_IDS, type ExitMode, type StrategyId, type StrategyParams, type StrategyStats } from "../sim/strategies.ts";
+import { compareStrategies, runStrategy, STRATEGY_IDS, type ExitMode, type SoldPart, type StrategyId, type StrategyParams, type StrategyStats } from "../sim/strategies.ts";
 import { mayHaveImage } from "./images.ts";
 
 // The "En paralelo" tab of Compras: the experimental ways to buy (src/sim/strategies.ts) on the
@@ -26,7 +26,7 @@ export type ParallelCell = {
   entryMarketPrice: number | null;
   exitAt: string | null;
   reason: "take_profit" | "stop_loss" | "time" | null;
-  firstSoldAt: string | null; // ladder exit: when the first part was sold
+  sold: { at: string; levelPct: number }[]; // ladder exit: parts sold on the way
   returnPct: number | null; // closed: final; open: as if sold now
 };
 export type ParallelRow = {
@@ -41,6 +41,7 @@ export type ParallelRow = {
 };
 
 const iso = (ms: number): string => new Date(ms).toISOString();
+const soldParts = (parts: SoldPart[]): ParallelCell["sold"] => parts.map((x) => ({ at: iso(x.at), levelPct: x.levelPct }));
 
 export function createParallel(db: Db, getConfig: () => Config) {
   return {
@@ -101,10 +102,10 @@ export function createParallel(db: Db, getConfig: () => Config) {
           const t = runStrategy(id, input, snaps, now, params, f.exit);
           cells[id] =
             t.status === "closed"
-              ? { status: "closed", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: iso(t.exit.at), reason: t.exit.reason, firstSoldAt: t.exit.firstSoldAt === null ? null : iso(t.exit.firstSoldAt), returnPct: t.exit.returnPct }
+              ? { status: "closed", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: iso(t.exit.at), reason: t.exit.reason, sold: soldParts(t.exit.sold), returnPct: t.exit.returnPct }
               : t.status === "open"
-                ? { status: "open", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: null, reason: null, firstSoldAt: t.firstSoldAt == null ? null : iso(t.firstSoldAt), returnPct: t.returnPct }
-                : { status: t.status, entryAt: null, entryMarketPrice: null, exitAt: null, reason: null, firstSoldAt: null, returnPct: null };
+                ? { status: "open", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: null, reason: null, sold: soldParts(t.sold ?? []), returnPct: t.returnPct }
+                : { status: t.status, entryAt: null, entryMarketPrice: null, exitAt: null, reason: null, sold: [], returnPct: null };
         }
         return {
           watchId: Number(r.id),

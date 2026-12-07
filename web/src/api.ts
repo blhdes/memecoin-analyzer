@@ -362,7 +362,7 @@ export type ParallelCell = {
   entryMarketPrice: number | null;
   exitAt: string | null;
   reason: "take_profit" | "stop_loss" | "time" | null;
-  firstSoldAt: string | null;
+  sold: { at: string; levelPct: number }[];
   returnPct: number | null;
 };
 export type ParallelRow = {
