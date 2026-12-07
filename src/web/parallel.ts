@@ -3,17 +3,17 @@ import { z } from "zod";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { strategyParams, toWatchInput, type WatchRow } from "../sim/metrics.ts";
-import { compareStrategies, runStrategy, STRATEGY_IDS, type ExitMode, type SoldPart, type StrategyId, type StrategyParams, type StrategyStats } from "../sim/strategies.ts";
+import { compareStrategies, runStrategy, STRATEGY_IDS, type ExitMode, type ExitReason, type SoldPart, type StrategyId, type StrategyParams, type StrategyStats } from "../sim/strategies.ts";
 import { mayHaveImage } from "./images.ts";
 
 // The "En paralelo" tab of Compras: the experimental ways to buy (src/sim/strategies.ts) on the
-// same waits, all judged with the same exit (simple or ladder, chosen in the tab). Not official: only
+// same waits, all judged with the same exit (window, ladder or simple, chosen in the tab). Not official: only
 // for refining the rule and the analysis.
 
 export const ParallelFilters = z.object({
   kind: z.enum(["all", "chosen"]).catch("all"),
   period: z.enum(["24h", "7d", "all"]).catch("7d"),
-  exit: z.enum(["simple", "ladder"]).catch("ladder"),
+  exit: z.enum(["simple", "ladder", "window"]).catch("window"),
 });
 export type ParallelFilters = z.infer<typeof ParallelFilters>;
 
@@ -25,8 +25,8 @@ export type ParallelCell = {
   entryAt: string | null;
   entryMarketPrice: number | null;
   exitAt: string | null;
-  reason: "take_profit" | "stop_loss" | "time" | null;
-  sold: { at: string; levelPct: number }[]; // ladder exit: parts sold on the way
+  reason: ExitReason | null;
+  sold: { at: string; levelPct: number }[]; // ladder and window exits: parts sold on the way
   returnPct: number | null; // closed: final; open: as if sold now
 };
 export type ParallelRow = {

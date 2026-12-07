@@ -1,11 +1,11 @@
 import { DatabaseSync } from "node:sqlite";
 import { loadExecConfig, type ExecConfig } from "./config.ts";
-import { decide, returnPct, type ExitPlan, type PositionState } from "./exit.ts";
+import { decide, returnPct, stepsOf, type ExitPlan, type PositionState, type SellReason } from "./exit.ts";
 import { createJupiter, NoRouteError, type Jupiter, type Quote } from "./jupiter.ts";
 import { EXEC_SCHEMA } from "./schema.ts";
 
 // The executor: follows the official buys (the entry rule's, chosen token only) and manages them
-// with real Jupiter quotes: buy, stop loss, take profit (simple or ladder), time limit.
+// with real Jupiter quotes: buy, stop loss, take profit (simple, ladder or the 3 h window), time limit.
 // Mode "ensayo" only, for now: real prices and routes, NOTHING is signed or sent, there is no wallet.
 // Node built-ins only (no npm packages): this is the process that will one day hold the key.
 // Telegram: it writes messages to exec_events and the bot relays them (no bot token here).
@@ -27,6 +27,7 @@ type PositionRow = {
   steps_done: number;
   peak_return_pct: number | null;
   low_return_pct: number | null;
+  trail_top_pct: number | null;
 };
 
 const sol = (lamports: number | bigint): string =>
@@ -38,21 +39,33 @@ const pct = (n: number): string => {
 const escapeHtml = (s: string): string => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 function planOf(config: ExecConfig): ExitPlan {
-  const { exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours } = config;
+  const { exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours, window } = config;
+  if (exit === "window") return { exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours: window.hours, window };
   return { exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours };
 }
 
 function planText(p: ExitPlan): string {
   const tail = `corte ${pct(-p.stop_loss_pct)} · vende lo que quede a las ${p.max_hold_hours} h`;
   if (p.exit === "simple") return `salida simple: todo a ${pct(p.take_profit_pct)} · ${tail}`;
-  const steps = p.ladder.map((s, i) => `${i === p.ladder.length - 1 ? "resto" : `${s.sell_pct} %`} a ${pct(s.at_pct)}`).join(", ");
+  const list = stepsOf(p);
+  const steps = list.map((s, i) => `${i === list.length - 1 ? "resto" : `${s.sell_pct} %`} a ${pct(s.at_pct)}`).join(", ");
+  if (p.exit === "window" && p.window !== undefined) {
+    return `salida ventana ${p.window.hours} h: ${steps} · desde las ${p.window.target_hours} h vende al caer ${p.window.trail_pct} % desde su máximo · ${tail}`;
+  }
   return `salida escalonada: ${steps} · ${tail}`;
+}
+
+/** Adds a column to a table created before it existed (SQLite has no ADD COLUMN IF NOT EXISTS). */
+function ensureColumn(db: DatabaseSync, table: string, column: string, definition: string): void {
+  const has = db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column);
+  if (!has) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
 }
 
 function openExecDb(path: string): DatabaseSync {
   const db = new DatabaseSync(path);
   db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;");
   db.exec(EXEC_SCHEMA);
+  ensureColumn(db, "exec_positions", "trail_top_pct", "REAL");
   return db;
 }
 
@@ -89,7 +102,7 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
   );
   const openPositions = db.prepare(
     `SELECT id, token_address, opened_at, cost_lamports, token_amount, token_left, exit_json, steps_done,
-            peak_return_pct, low_return_pct
+            peak_return_pct, low_return_pct, trail_top_pct
      FROM exec_positions WHERE status = 'open' ORDER BY id`,
   );
   const openOnToken = db.prepare("SELECT 1 FROM exec_positions WHERE status = 'open' AND token_address = ?");
@@ -103,7 +116,7 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
   );
   const insertSkip = db.prepare("INSERT OR IGNORE INTO exec_skips (at, sim_buy_id, token_address, reason) VALUES (?, ?, ?, ?)");
   const mark = db.prepare(
-    "UPDATE exec_positions SET last_value_lamports = ?, last_checked_at = ?, peak_return_pct = ?, low_return_pct = ? WHERE id = ?",
+    "UPDATE exec_positions SET last_value_lamports = ?, last_checked_at = ?, peak_return_pct = ?, low_return_pct = ?, trail_top_pct = ? WHERE id = ?",
   );
   const afterSell = db.prepare(
     "UPDATE exec_positions SET token_left = ?, steps_done = ?, status = ?, closed_at = ?, close_reason = ? WHERE id = ?",
@@ -184,13 +197,14 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
     }
   }
 
-  function recordSell(row: PositionRow, state: PositionState, plan: ExitPlan, tokens: bigint, lamports: bigint, reason: string, closes: boolean, extra: { impact: number | null; feeBps: number | null; router: string | null }): PositionState {
+  function recordSell(row: PositionRow, state: PositionState, plan: ExitPlan, tokens: bigint, lamports: bigint, reason: SellReason | "no_route", closes: boolean, extra: { impact: number | null; feeBps: number | null; router: string | null }): PositionState {
     const now = new Date().toISOString();
     const r = returnPct(state, tokens, lamports);
     insertFill.run(row.id, now, "sell", reason, tokens.toString(), Number(lamports), r, extra.impact, extra.feeBps, extra.router);
     const left = closes ? 0n : state.tokenLeft - tokens;
-    const steps = plan.exit === "ladder" && reason === "take_profit" ? state.stepsDone + 1 : state.stepsDone;
-    afterSell.run(left.toString(), steps, closes ? "closed" : "open", closes ? now : null, closes ? reason : null, row.id);
+    const steps = plan.exit !== "simple" && reason === "take_profit" ? state.stepsDone + 1 : state.stepsDone;
+    const closeReason = reason === "peak" ? "time" : reason; // see schema.ts: the fill keeps "peak"
+    afterSell.run(left.toString(), steps, closes ? "closed" : "open", closes ? now : null, closes ? closeReason : null, row.id);
     const name = store.name(row.token_address);
     if (!closes) {
       const share = Number((tokens * 1000n) / state.tokenAmount) / 10;
@@ -198,7 +212,7 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
     } else {
       const sold = BigInt(Number(soldSoFar.get(row.id)?.l ?? 0));
       const total = (Number(sold) / state.costLamports - 1) * 100;
-      const how = reason === "stop_loss" ? `corte a ${pct(r)}` : reason === "time" ? `${plan.max_hold_hours} h, vendida a ${pct(r)}` : reason === "no_route" ? "Jupiter no encuentra ruta para venderla: se da por perdida" : `todo vendido (último tramo a ${pct(r)})`;
+      const how = reason === "stop_loss" ? `corte a ${pct(r)}` : reason === "peak" ? `última fase: cayó ${plan.window?.trail_pct ?? "?"} % desde su máximo (${pct(row.trail_top_pct ?? r)}), vendida a ${pct(r)}` : reason === "time" ? `${plan.max_hold_hours} h, vendida a ${pct(r)}` : reason === "no_route" ? "Jupiter no encuentra ruta para venderla: se da por perdida" : `todo vendido (último tramo a ${pct(r)})`;
       store.event(
         `🧪 <b>Ensayo · cerrada</b> ${name} · ${how}\nResultado ${sol(Number(sold) - state.costLamports)} SOL (${pct(total)}) · máximo visto ${pct(row.peak_return_pct ?? r)}`,
       );
@@ -214,9 +228,11 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
       tokenAmount: BigInt(row.token_amount),
       tokenLeft: BigInt(row.token_left),
       stepsDone: row.steps_done,
+      trailTopPct: row.trail_top_pct,
     };
-    // A ladder can pass several steps in one jump: sell them one by one, re-pricing what is left.
-    for (let round = 0; round <= plan.ladder.length; round++) {
+    // A ladder (or the window's targets) can pass several steps in one jump: sell them one by one,
+    // re-pricing what is left.
+    for (let round = 0; round <= stepsOf(plan).length; round++) {
       let q: Quote;
       try {
         q = await jupiter.sellQuote(row.token_address, state.tokenLeft);
@@ -241,7 +257,9 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
       const low = Math.min(row.low_return_pct ?? d.returnPct, d.returnPct);
       row.peak_return_pct = peak;
       row.low_return_pct = low;
-      mark.run(Number(q.outAmount), new Date(now).toISOString(), peak, low, row.id);
+      row.trail_top_pct = d.trailTopPct;
+      state = { ...state, trailTopPct: d.trailTopPct };
+      mark.run(Number(q.outAmount), new Date(now).toISOString(), peak, low, d.trailTopPct, row.id);
       if (d.action === "hold") return;
 
       let out = q.outAmount;
@@ -275,6 +293,7 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
         steps_done: Number(r.steps_done),
         peak_return_pct: r.peak_return_pct === null ? null : Number(r.peak_return_pct),
         low_return_pct: r.low_return_pct === null ? null : Number(r.low_return_pct),
+        trail_top_pct: r.trail_top_pct === null || r.trail_top_pct === undefined ? null : Number(r.trail_top_pct),
       });
     }
     checkLossLimit();

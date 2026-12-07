@@ -31,7 +31,7 @@ export type ExecPositionView = {
   openedAt: string;
   status: "open" | "closed";
   closedAt: string | null;
-  closeReason: "take_profit" | "stop_loss" | "time" | "no_route" | null;
+  closeReason: "take_profit" | "stop_loss" | "time" | "peak" | "no_route" | null; // "peak" read from the closing fill (see executor/schema.ts)
   costSol: number;
   soldSol: number; // sells so far
   leftPct: number; // share of the tokens still held
@@ -59,12 +59,25 @@ export type ExecAnswer = {
 function readSettings(): { settings: ExecAnswer["settings"]; error: string | null } {
   try {
     const c = loadExecConfig();
-    const { mode, bankroll_sol, size_sol, max_open, max_loss_sol, check_seconds, exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours } = c;
-    return { settings: { mode, bankroll_sol, size_sol, max_open, max_loss_sol, check_seconds, plan: { exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours } }, error: null };
+    const { mode, bankroll_sol, size_sol, max_open, max_loss_sol, check_seconds, exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours, window } = c;
+    // Same as planOf() in the executor: a window plan's time limit is window.hours.
+    const plan: ExitPlan =
+      exit === "window"
+        ? { exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours: window.hours, window }
+        : { exit, take_profit_pct, stop_loss_pct, ladder, max_hold_hours };
+    return { settings: { mode, bankroll_sol, size_sol, max_open, max_loss_sol, check_seconds, plan }, error: null };
   } catch (err) {
     console.error("[web] can't read executor.json:", err);
     return { settings: null, error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/** The stored close reason, except the window exit's last-phase sale: stored as "time", its fill says "peak". */
+function closeReasonOf(stored: unknown, fills: Record<string, unknown>[]): ExecPositionView["closeReason"] {
+  if (stored === null || stored === undefined) return null;
+  const lastSell = fills.filter((f) => f.side === "sell").at(-1);
+  if (stored === "time" && lastSell?.reason === "peak") return "peak";
+  return String(stored) as ExecPositionView["closeReason"];
 }
 
 export function createExecView(db: DatabaseSync) {
@@ -118,7 +131,7 @@ export function createExecView(db: DatabaseSync) {
           openedAt: String(r.opened_at),
           status: open ? "open" : "closed",
           closedAt: r.closed_at === null ? null : String(r.closed_at),
-          closeReason: r.close_reason === null ? null : (String(r.close_reason) as ExecPositionView["closeReason"]),
+          closeReason: closeReasonOf(r.close_reason, own),
           costSol,
           soldSol,
           leftPct: share(BigInt(String(r.token_left))),

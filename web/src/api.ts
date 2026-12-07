@@ -1,6 +1,6 @@
 import type { ScoreInput } from "../../src/analysis/scoreFormula.ts";
 import type { LearningReport } from "../../src/learning/report.ts";
-import type { ExitMode, StrategyId, StrategyParams, StrategyStats } from "../../src/sim/strategies.ts";
+import type { ExitMode, ExitReason, StrategyId, StrategyParams, StrategyStats } from "../../src/sim/strategies.ts";
 
 // Calls to the panel's own server. Everything is same-origin, with the session cookie.
 
@@ -361,7 +361,7 @@ export type ParallelCell = {
   entryAt: string | null;
   entryMarketPrice: number | null;
   exitAt: string | null;
-  reason: "take_profit" | "stop_loss" | "time" | null;
+  reason: ExitReason | null;
   sold: { at: string; levelPct: number }[];
   returnPct: number | null;
 };
@@ -380,11 +380,12 @@ export type ParallelAnswer = { params: StrategyParams; exit: ExitMode; summary: 
 // Compras → Ensayo: the executor's positions with real Jupiter quotes (src/web/exec.ts). Copied by
 // hand: that file uses Node types the panel doesn't load.
 export type ExecPlan = {
-  exit: "simple" | "ladder";
+  exit: "simple" | "ladder" | "window";
   take_profit_pct: number;
   stop_loss_pct: number;
   ladder: { at_pct: number; sell_pct: number }[];
   max_hold_hours: number;
+  window?: { hours: number; target_hours: number; steps: { at_pct: number; sell_pct: number }[]; trail_pct: number };
 };
 export type ExecFill = {
   at: string;
@@ -405,7 +406,7 @@ export type ExecPosition = {
   openedAt: string;
   status: "open" | "closed";
   closedAt: string | null;
-  closeReason: "take_profit" | "stop_loss" | "time" | "no_route" | null;
+  closeReason: "take_profit" | "stop_loss" | "time" | "peak" | "no_route" | null;
   costSol: number;
   soldSol: number;
   leftPct: number;

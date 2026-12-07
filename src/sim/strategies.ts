@@ -1,6 +1,7 @@
 // Ways to buy ("formas de comprar"), simulated in parallel on the same tokens and judged with the
-// same exit: the simple one (sell at +X % or cut at −Y %, or sell after N hours) or the ladder one
-// (sell in up to three parts at rising levels, same cut and time limit). Pure functions over the
+// same exit: the simple one (sell at +X % or cut at −Y %, or sell after N hours), the ladder one
+// (sell in up to three parts at rising levels, same cut and time limit) or the window one (3 h from
+// the buy: targets, then the last hour's top, then sell whatever is left). Pure functions over the
 // saved 5-min price snapshots, with no imports, so the web panel can run them in the browser too.
 // Nothing is stored: every result is recomputed from the snapshots with the current settings, so a
 // change in Ajustes also changes the past (handy for comparing, but easy to over-fit: be careful).
@@ -22,6 +23,14 @@ export type StrategyParams = {
   ladder_2_pct: number; // ...another part at +Y %...
   ladder_2_sell_pct: number; // ...this share of the whole buy...
   ladder_3_pct: number; // ...and the rest at +Z % (same stop loss and time limit as the simple exit)
+  // Window exit (user's rule, 2026-12-07): everything is sold within window_hours of the buy, so the
+  // slot frees up for the next proposals. Same stop loss as the other exits.
+  window_hours: number; // sell whatever is left at this point
+  window_target_hours: number; // until then only the targets (and the cut) can sell...
+  window_1_pct: number; // ...a part at +X %...
+  window_1_sell_pct: number; // ...this share of the whole buy...
+  window_2_pct: number; // ...and the rest at +Y % (both targets stay on the whole window)
+  window_trail_pct: number; // after window_target_hours: sell the rest when it falls this much from its top since then
   max_wait_hours: number; // how long a strategy may wait to buy (same as the entry rule's wait)
   fee_pct: number; // paid on the buy and again on the sell
   size_usd: number;
@@ -38,13 +47,15 @@ export type WatchInput = {
 };
 
 export type Entry = { at: number; marketPrice: number; price: number; sizeUsd: number };
-export type ExitMode = "simple" | "ladder";
+export type ExitMode = "simple" | "ladder" | "window";
 /**
- * returnPct is the whole position's result. In the ladder exit, `sold` lists the parts sold on the
- * way (level reached and when; empty in the simple exit), and the final reason is about the rest.
+ * returnPct is the whole position's result. In the ladder and window exits, `sold` lists the parts
+ * sold on the way (level reached and when; empty in the simple exit), and the final reason is about
+ * the rest. "peak" = window exit, last hour: the price fell window_trail_pct from its top.
  */
 export type SoldPart = { at: number; levelPct: number };
-export type Exit = { at: number; marketPrice: number; reason: "take_profit" | "stop_loss" | "time"; returnPct: number; sold: SoldPart[] };
+export type ExitReason = "take_profit" | "stop_loss" | "time" | "peak";
+export type Exit = { at: number; marketPrice: number; reason: ExitReason; returnPct: number; sold: SoldPart[] };
 
 export type Trade =
   | { status: "waiting" } // may still buy
@@ -134,11 +145,22 @@ type LadderStep = { levelPct: number; share: number };
 
 /** The ladder's parts, in rising order, each a share of the whole buy; the last one takes what is left. */
 export function ladderSteps(p: StrategyParams): LadderStep[] {
-  const raw = [
+  return toSteps([
     { levelPct: p.ladder_1_pct, sellPct: p.ladder_1_sell_pct },
     { levelPct: p.ladder_2_pct, sellPct: p.ladder_2_sell_pct },
     { levelPct: p.ladder_3_pct, sellPct: 100 },
-  ];
+  ]);
+}
+
+/** The window exit's two targets, same shape as the ladder's parts. */
+export function windowSteps(p: StrategyParams): LadderStep[] {
+  return toSteps([
+    { levelPct: p.window_1_pct, sellPct: p.window_1_sell_pct },
+    { levelPct: p.window_2_pct, sellPct: 100 },
+  ]);
+}
+
+function toSteps(raw: { levelPct: number; sellPct: number }[]): LadderStep[] {
   const steps: LadderStep[] = [];
   let left = 1;
   let level = -Infinity;
@@ -159,8 +181,29 @@ export function ladderSteps(p: StrategyParams): LadderStep[] {
  * the whole position's: each part weighted by its share, with fee and impact paid on every sell.
  */
 export function ladderExit(entry: Entry, snaps: Snap[], now: number, p: StrategyParams): Trade {
-  const end = entry.at + p.max_hold_hours * HOUR;
-  const steps = ladderSteps(p);
+  return steppedExit(entry, snaps, now, p, { steps: ladderSteps(p), holdHours: p.max_hold_hours, trail: null });
+}
+
+/**
+ * Window exit: the same resting orders, now the two targets, for the whole window, and the same
+ * stop loss. After window_target_hours it also follows the top price since then and sells the rest
+ * when the price falls window_trail_pct from it (the top itself is only known afterwards, so this is
+ * the live way to sell "near the top"; checked on each snapshot, so it can fill lower). At
+ * window_hours whatever is left is sold, so the slot frees up for new proposals.
+ */
+export function windowExit(entry: Entry, snaps: Snap[], now: number, p: StrategyParams): Trade {
+  const holdHours = Math.max(p.window_hours, 0.1);
+  const trail = { fromHours: Math.min(p.window_target_hours, holdHours), pct: p.window_trail_pct };
+  return steppedExit(entry, snaps, now, p, { steps: windowSteps(p), holdHours, trail });
+}
+
+type SteppedPlan = { steps: LadderStep[]; holdHours: number; trail: { fromHours: number; pct: number } | null };
+
+function steppedExit(entry: Entry, snaps: Snap[], now: number, p: StrategyParams, plan: SteppedPlan): Trade {
+  const end = entry.at + plan.holdHours * HOUR;
+  const steps = plan.steps;
+  const trailFrom = plan.trail === null ? Infinity : entry.at + plan.trail.fromHours * HOUR;
+  let top: number | null = null; // highest price since trailFrom
   const slLevel = entry.price * (1 - p.stop_loss_pct / 100);
   const sold: SoldPart[] = [];
   let soldShare = 0;
@@ -184,6 +227,10 @@ export function ladderExit(entry: Entry, snaps: Snap[], now: number, p: Strategy
       if (sold.length === steps.length) return close(s, level, "take_profit", 0);
     }
     if (s.price <= slLevel) return close(s, s.price, "stop_loss", sellReturnPct(s.price, s.liquidity, entry, p.fee_pct));
+    if (plan.trail !== null && s.at >= trailFrom) {
+      top = Math.max(top ?? s.price, s.price);
+      if (s.price <= top * (1 - plan.trail.pct / 100)) return close(s, s.price, "peak", sellReturnPct(s.price, s.liquidity, entry, p.fee_pct));
+    }
     last = s;
   }
   if (last === undefined) return { status: "open", entry, returnPct: null, sold };
@@ -196,6 +243,7 @@ export function runStrategy(id: StrategyId, w: WatchInput, snaps: Snap[], now: n
   const e =
     id === "at_proposal" ? atProposal(w, snaps, p) : lateral(w);
   if (e === "waiting" || e === "no_entry") return { status: e };
+  if (exit === "window") return windowExit(e, snaps, now, p);
   return exit === "ladder" ? ladderExit(e, snaps, now, p) : simpleExit(e, snaps, now, p);
 }
 
@@ -207,7 +255,8 @@ export type StrategyStats = {
   takeProfit: number;
   stopLoss: number;
   timeExit: number;
-  firstSold: number; // ladder exit: closed trades that sold at least their first part
+  peakExit: number; // window exit: sold in the last hour after falling from its top
+  firstSold: number; // ladder and window exits: closed trades that sold at least their first part
   winRatePct: number | undefined; // closed trades that made money after costs
   meanReturnPct: number | undefined; // the main measure: average closed trade, costs included
   medianReturnPct: number | undefined;
@@ -235,6 +284,7 @@ export function strategyStats(trades: Trade[]): StrategyStats {
     takeProfit: closed.filter((t) => t.exit.reason === "take_profit").length,
     stopLoss: closed.filter((t) => t.exit.reason === "stop_loss").length,
     timeExit: closed.filter((t) => t.exit.reason === "time").length,
+    peakExit: closed.filter((t) => t.exit.reason === "peak").length,
     firstSold: closed.filter((t) => t.exit.sold.length > 0).length,
     winRatePct: closed.length === 0 ? undefined : (returns.filter((r) => r > 0).length / closed.length) * 100,
     meanReturnPct: closed.length === 0 ? undefined : returns.reduce((s, r) => s + r, 0) / closed.length,

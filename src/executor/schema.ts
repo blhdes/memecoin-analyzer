@@ -17,11 +17,14 @@ CREATE TABLE IF NOT EXISTS exec_positions (
   steps_done          INTEGER NOT NULL DEFAULT 0,
   status              TEXT NOT NULL CHECK (status IN ('open', 'closed')),
   closed_at           TEXT,
+  -- the window exit's last-phase sale ("peak") is stored as 'time' here (changing a CHECK means
+  -- rebuilding the table); the closing fill in exec_fills keeps 'peak' as its reason.
   close_reason        TEXT CHECK (close_reason IN ('take_profit', 'stop_loss', 'time', 'no_route')),
   last_value_lamports INTEGER,
   last_checked_at     TEXT,
   peak_return_pct     REAL,
-  low_return_pct      REAL
+  low_return_pct      REAL,
+  trail_top_pct       REAL -- window exit: best return since target_hours (added 2026-12-07)
 );
 CREATE INDEX IF NOT EXISTS idx_exec_positions_status ON exec_positions(status);
 

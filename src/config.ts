@@ -39,6 +39,12 @@ export const ConfigSchema = z.object({
     ladder_2_pct: z.number().min(5).max(5000),
     ladder_2_sell_pct: z.number().min(0).max(100),
     ladder_3_pct: z.number().min(5).max(5000),
+    window_hours: z.number().min(0.5).max(24),
+    window_target_hours: z.number().min(0).max(24),
+    window_1_pct: z.number().min(5).max(5000),
+    window_1_sell_pct: z.number().min(0).max(100),
+    window_2_pct: z.number().min(5).max(5000),
+    window_trail_pct: z.number().min(1).max(90),
   }),
   watchlist: z.object({
     window_hours: z.number().int().min(1).max(168),

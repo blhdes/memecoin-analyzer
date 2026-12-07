@@ -17,7 +17,11 @@ const whole = (n: number): string => `${n > 0 ? "+" : n < 0 ? "−" : ""}${Math.
 function planText(p: ExecPlan): string {
   const tail = `corte a −${p.stop_loss_pct}${NB}% · lo que quede se vende a las ${p.max_hold_hours}${NB}h`;
   if (p.exit === "simple") return `salida simple: todo a +${p.take_profit_pct}${NB}% · ${tail}`;
-  const steps = p.ladder.map((s, i) => `${i === p.ladder.length - 1 ? "el resto" : `${s.sell_pct}${NB}%`} a +${s.at_pct}${NB}%`).join(", ");
+  const list = p.exit === "window" ? (p.window?.steps ?? []) : p.ladder;
+  const steps = list.map((s, i) => `${i === list.length - 1 ? "el resto" : `${s.sell_pct}${NB}%`} a +${s.at_pct}${NB}%`).join(", ");
+  if (p.exit === "window" && p.window !== undefined) {
+    return `salida ventana ${p.window.hours}${NB}h: ${steps} · desde las ${p.window.target_hours}${NB}h vende al caer un ${p.window.trail_pct}${NB}% desde su máximo · ${tail}`;
+  }
   return `salida escalonada: ${steps} · ${tail}`;
 }
 
@@ -25,6 +29,7 @@ const CLOSE_TEXT: Record<NonNullable<ExecPosition["closeReason"]>, string> = {
   take_profit: "todo vendido con beneficio",
   stop_loss: "corte",
   time: "vendida por tiempo",
+  peak: "vendida en la última fase, al caer desde su máximo",
   no_route: "Jupiter no encontró ruta para venderla: se da por perdida",
 };
 
@@ -34,7 +39,7 @@ function fillText(f: ExecFill): string {
     const fee = f.feeBps === null ? "" : ` · comisión Jupiter ${pct(f.feeBps / 100, false)}`;
     return `${dateTime(f.at)} compra ${sol(f.sol)}${impact}${fee}${f.router === null ? "" : ` · ${f.router}`}`;
   }
-  const why = f.reason === "stop_loss" ? "corte" : f.reason === "time" ? "por tiempo" : f.reason === "no_route" ? "sin ruta" : "venta";
+  const why = f.reason === "stop_loss" ? "corte" : f.reason === "time" ? "por tiempo" : f.reason === "peak" ? "última fase" : f.reason === "no_route" ? "sin ruta" : "venta";
   return `${dateTime(f.at)} ${why} del ${int(f.sharePct)}${NB}% a ${f.returnPct === null ? "·" : whole(f.returnPct)} → ${sol(f.sol)}`;
 }
 
