@@ -2,14 +2,15 @@ import { z } from "zod";
 import type { Db } from "../db.ts";
 
 // Test week (2026-12-07): keeps 1-minute candles (GeckoTerminal, USD) for every wait, from 1 h before
-// the proposal to 6 h after it, in the candles_1m table. GeckoTerminal only serves recent minute
-// candles, so they are saved once the 6 h have passed; the detailed view (Compras → Detalle, the
+// the proposal to 12 h after it (6 h until 2026-12-07 ~22:30 UTC; widened for the 6 h ensayo window
+// and the revival study), in the candles_1m table. GeckoTerminal only serves recent minute
+// candles, so they are saved once the 12 h have passed; the detailed view (Compras → Detalle, the
 // token chart's "1 min") and later exit replays read them from here. Our own 5-min snapshots keep
 // market cap, liquidity, volume and buys/sells; these add the real highs and lows between them.
 
 const HOUR = 3_600_000;
 const BEFORE_MS = 1 * HOUR;
-const AFTER_MS = 6 * HOUR;
+const AFTER_MS = 12 * HOUR; // 13 h of minutes = 780 candles, one call (GeckoTerminal allows up to 1000)
 const GIVE_UP_MS = 30 * HOUR; // older than this: GeckoTerminal may not have minute candles any more
 const PER_ROUND = 3; // runs every detection round (5 min); GeckoTerminal answered 429 after 5 quick calls in a test
 const GAP_MS = 6_000;
@@ -43,7 +44,7 @@ export function createArchiver(db: Db) {
   );
   const done = db.raw.prepare("UPDATE entry_watch SET candles_archived_at = ? WHERE id = ?");
 
-  /** Saves the candles of the waits whose 6 h have passed. Errors are logged; the wait is retried next round. */
+  /** Saves the candles of the waits whose 12 h have passed. Errors are logged; the wait is retried next round. */
   async function run(now = Date.now()): Promise<void> {
     const rows = due.all(new Date(now - AFTER_MS).toISOString(), new Date(now - GIVE_UP_MS).toISOString(), PER_ROUND) as Due[];
     for (const [i, w] of rows.entries()) {

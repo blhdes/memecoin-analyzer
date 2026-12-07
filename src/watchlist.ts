@@ -4,6 +4,7 @@ import type { Market } from "./sources/dexscreener.ts";
 import { fetchDexPaid, fetchMarkets } from "./sources/dexscreener.ts";
 import { health } from "./health.ts";
 import { connectMigrations } from "./sources/migrations.ts";
+import { createObserver } from "./sim/observe.ts";
 
 // Phase 2: detection. Every migration is stored once; then, every few minutes, all watched
 // tokens get a market snapshot. Liquidity is the cheap first filter: drained pools die here,
@@ -49,6 +50,7 @@ export function hasTraction(prev: LastSnapshot, now: Market, growth: number): bo
 // retry work that failed earlier (e.g. an API that was down).
 export function startDetection(config: Config, db: Db, onRound: (c: Candidate[]) => Promise<void>) {
   const d = config.detection;
+  const observer = createObserver(db); // data only: prices of dead/expired tokens that had traction
   let checking = false;
 
   const feed = connectMigrations(
@@ -130,9 +132,31 @@ export function startDetection(config: Config, db: Db, onRound: (c: Candidate[])
         candidates.push({ address: token.address, symbol: market.symbol, reason, market });
       }
 
+      // Data only (src/sim/observe.ts): keep pricing tokens with early traction after they die or
+      // expire, for the "revival after a crash" study. Its own fetch and its own error handling, so
+      // it can never hold up or break the official round.
+      let observed = 0;
+      try {
+        const busy = new Set([...due, ...tracked].map((t) => t.address));
+        const extra = observer
+          .addresses(now, new Date(now.getTime() - config.tracking.snapshot_minutes * 60_000 + 30_000))
+          .filter((a) => !busy.has(a));
+        if (extra.length > 0) {
+          const more = await fetchMarkets(extra);
+          for (const address of extra) {
+            const market = more.get(address);
+            if (market === undefined || market.priceUsd === undefined) continue;
+            db.saveCheck(address, market, { ...market, priceUsd: market.priceUsd }, now);
+            observed++;
+          }
+        }
+      } catch (err) {
+        console.error("[detection] pricing observed (dead/expired) tokens failed, data only, the round goes on:", err);
+      }
+
       console.log(
         `[detection] checked ${due.length} + ${tracked.length} tracked (on DexScreener ${markets.size}), dead ${dead}, ` +
-          `expired ${expired}, candidates ${candidates.length}`,
+          `expired ${expired}, candidates ${candidates.length}, observed ${observed}`,
       );
       await onRound(candidates);
     } catch (err) {
