@@ -25,14 +25,18 @@ entry:
 
 # EXPERIMENTAL, NOT OFFICIAL: the only official buys are the entry rule's ("lateral"). Other ways to
 # buy, simulated in parallel on the same waits (chosen + block peers) with the same size and fee, and
-# judged with the same simple exit, only as extra data for refining the rule and the analysis.
+# judged with the same exit (simple or ladder, chosen in the panel), only as extra data for refining
+# the rule and the analysis.
 # Recomputed from the saved prices every time: changing a value here also changes the past results.
 strategies:
   limit_drop_pct: 10          # "a bit lower": limit order this far below the proposal price, valid entry.max_wait_hours
   rebound_min_drop_pct: 30    # "rebound": after falling this far from the high since the proposal, buy the first 5-min rise with more buys than sells
-  take_profit_pct: 50         # exit: sell everything at +50 % (a resting order, fills at that level)...
-  stop_loss_pct: 30           # ...or cut at -30 % (checked every 5 min, so it can fill lower)
-  max_hold_hours: 24          # neither happened: sell after this
+  take_profit_pct: 50         # simple exit: sell everything at +50 % (a resting order, fills at that level)...
+  stop_loss_pct: 30           # ...or cut at -30 % (checked every 5 min, so it can fill lower); the ladder exit uses this cut too
+  max_hold_hours: 24          # neither happened: sell after this (both exits)
+  ladder_first_pct: 100       # ladder exit: sell part at +100 % (a resting order)...
+  ladder_first_sell_pct: 50   # ...this share of the position...
+  ladder_second_pct: 300      # ...and the rest at +300 %
 
 detection:
   first_check_minutes: 5      # wait after a migration before the first market check

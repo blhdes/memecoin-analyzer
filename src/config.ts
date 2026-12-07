@@ -36,6 +36,9 @@ export const ConfigSchema = z.object({
     take_profit_pct: z.number().min(5).max(1000),
     stop_loss_pct: z.number().min(5).max(95),
     max_hold_hours: z.number().min(1).max(168),
+    ladder_first_pct: z.number().min(5).max(1000),
+    ladder_first_sell_pct: z.number().min(1).max(100),
+    ladder_second_pct: z.number().min(5).max(5000),
   }),
   watchlist: z.object({
     window_hours: z.number().int().min(1).max(168),

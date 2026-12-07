@@ -63,9 +63,12 @@ export const TEXT: Record<string, { label: string; help?: string; unit?: string 
 
   "strategies.limit_drop_pct": { label: "Límite: por debajo del precio al proponer", unit: "%", help: "Orden límite, válida durante la espera máxima de la regla de entrada." },
   "strategies.rebound_min_drop_pct": { label: "Rebote: caída mínima", unit: "%", help: "Desde el máximo tras la propuesta. Luego compra en la primera subida de 5 min con más compras que ventas." },
-  "strategies.take_profit_pct": { label: "Salida: vender al ganar", unit: "%", help: "Orden fija: se vende justo a ese nivel." },
-  "strategies.stop_loss_pct": { label: "Salida: cortar al perder", unit: "%", help: "Se mira cada 5 min: si cae de golpe, se vende más abajo." },
-  "strategies.max_hold_hours": { label: "Salida: vender pasadas", unit: "h", help: "Si no llegó a ninguno de los dos niveles." },
+  "strategies.take_profit_pct": { label: "Salida simple: vender al ganar", unit: "%", help: "Orden fija: se vende todo justo a ese nivel." },
+  "strategies.stop_loss_pct": { label: "Salida: cortar al perder", unit: "%", help: "Para las dos salidas. Se mira cada 5 min: si cae de golpe, se vende más abajo." },
+  "strategies.max_hold_hours": { label: "Salida: vender pasadas", unit: "h", help: "Para las dos salidas: lo que quede se vende pasado este tiempo." },
+  "strategies.ladder_first_pct": { label: "Salida escalonada: primera venta al ganar", unit: "%", help: "Orden fija: se vende una parte justo a ese nivel." },
+  "strategies.ladder_first_sell_pct": { label: "Salida escalonada: parte que se vende primero", unit: "%", help: "Porcentaje de la compra que se vende en la primera venta." },
+  "strategies.ladder_second_pct": { label: "Salida escalonada: vender el resto al ganar", unit: "%", help: "Orden fija para lo que queda. Hasta entonces sigue el corte al perder." },
 
   "simulation.buy_usd": { label: "Tamaño de cada compra", unit: "$" },
   "simulation.max_buys_per_block": { label: "Compras simuladas por bloque", help: "Cada candidato del bloque, con su puesto, hasta este número." },

@@ -1,13 +1,14 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "wouter";
-import { api, type ParallelAnswer, type ParallelCell, type ParallelQuery, type StrategyId, type StrategyParams, type StrategyStats } from "../../api.ts";
+import { api, type ExitMode, type ParallelAnswer, type ParallelCell, type ParallelQuery, type StrategyId, type StrategyParams, type StrategyStats } from "../../api.ts";
 import { signTone, Tabs } from "../../components/Tabs.tsx";
 import { TokenAvatar } from "../../components/TokenAvatar.tsx";
 import { dateTime, feePct, int, money, pct, time } from "../../format.ts";
 import { tag } from "../../theme.ts";
 
 // Compras → En paralelo: the experimental ways to buy (src/sim/strategies.ts) on the same waits,
-// judged with the same simple exit. NOT official: extra data for refining the rule and the analysis.
+// all judged with the same exit (simple or ladder). NOT official: extra data for refining the rule and
+// the analysis.
 
 const ORDER: StrategyId[] = ["at_proposal", "limit", "rebound", "lateral"];
 const FEW = 30;
@@ -29,6 +30,18 @@ const KIND: { id: ParallelQuery["kind"]; label: string }[] = [
   { id: "all", label: "Todos los puestos" },
   { id: "chosen", label: "Solo elegidos" },
 ];
+const EXIT: { id: ExitMode; label: string }[] = [
+  { id: "ladder", label: "Escalonada" },
+  { id: "simple", label: "Simple" },
+];
+
+/** How the chosen exit works, in one sentence. */
+function exitText(exit: ExitMode, p: StrategyParams): string {
+  return exit === "ladder"
+    ? `vende el ${p.ladder_first_sell_pct} % a +${p.ladder_first_pct} % y el resto a +${p.ladder_second_pct} % (órdenes fijas), corta lo que quede a −${p.stop_loss_pct} % (se ve cada 5 min, puede vender bastante más abajo) o lo vende a las ${p.max_hold_hours} h`
+    : `+${p.take_profit_pct} % (orden fija), −${p.stop_loss_pct} % (se ve cada 5 min, puede vender bastante más abajo) o a las ${p.max_hold_hours} h`;
+}
+
 const PERIOD: { id: ParallelQuery["period"]; label: string }[] = [
   { id: "24h", label: "24 h" },
   { id: "7d", label: "7 días" },
@@ -47,7 +60,13 @@ function Cell({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function SummaryRow({ id, s, p }: { id: StrategyId; s: StrategyStats; p: StrategyParams }) {
+function closedText(s: StrategyStats, exit: ExitMode, p: StrategyParams): string {
+  if (s.closed === 0) return "·";
+  if (exit === "simple") return `${int(s.takeProfit)} objetivo · ${int(s.stopLoss)} corte · ${int(s.timeExit)} tiempo`;
+  return `${int(s.firstSold)} vendieron a +${p.ladder_first_pct} % · ${int(s.takeProfit)} todo a +${p.ladder_second_pct} % · ${int(s.stopLoss)} corte · ${int(s.timeExit)} tiempo`;
+}
+
+function SummaryRow({ id, s, p, exit }: { id: StrategyId; s: StrategyStats; p: StrategyParams; exit: ExitMode }) {
   const t = strategyText(id, p);
   const official = id === "lateral";
   return (
@@ -64,7 +83,7 @@ function SummaryRow({ id, s, p }: { id: StrategyId; s: StrategyStats; p: Strateg
       <Cell label="cerradas">
         <span className="num">{int(s.closed)}</span>
         <span className="text-xs text-mute">
-          {s.closed === 0 ? "·" : `${int(s.takeProfit)} objetivo · ${int(s.stopLoss)} corte · ${int(s.timeExit)} tiempo`}
+          {closedText(s, exit, p)}
         </span>
       </Cell>
       <Cell label="media por operación">
@@ -82,17 +101,20 @@ function SummaryRow({ id, s, p }: { id: StrategyId; s: StrategyStats; p: Strateg
   );
 }
 
-function Outcome({ c, p }: { c: ParallelCell; p: StrategyParams }) {
+function outcomeText(c: ParallelCell, p: StrategyParams, exit: ExitMode): string {
+  const first = c.firstSoldAt === null ? "" : `${p.ladder_first_sell_pct} % a +${p.ladder_first_pct} % a las ${time(c.firstSoldAt)} · `;
+  if (c.status === "open") return `${first}abierta · compra ${time(c.entryAt)}`;
+  if (c.reason === "take_profit") {
+    return exit === "ladder" ? `${first}resto a +${p.ladder_second_pct} % a las ${time(c.exitAt)}` : `+${p.take_profit_pct} % a las ${time(c.exitAt)}`;
+  }
+  if (c.reason === "stop_loss") return `${first}corte a las ${time(c.exitAt)}`;
+  return `${first}vendida a las ${p.max_hold_hours} h`;
+}
+
+function Outcome({ c, p, exit }: { c: ParallelCell; p: StrategyParams; exit: ExitMode }) {
   if (c.status === "waiting") return <span className="text-sm text-mute">esperando</span>;
   if (c.status === "no_entry") return <span className="text-sm text-mute">no compró</span>;
-  const how =
-    c.status === "open"
-      ? `abierta · compra ${time(c.entryAt)}`
-      : c.reason === "take_profit"
-        ? `+${p.take_profit_pct} % a las ${time(c.exitAt)}`
-        : c.reason === "stop_loss"
-          ? `corte a las ${time(c.exitAt)}`
-          : `vendida a las ${p.max_hold_hours} h`;
+  const how = outcomeText(c, p, exit);
   return (
     <>
       <span className={`num ${signTone(c.returnPct)}`}>{c.returnPct === null ? "sin precio aún" : pct(c.returnPct)}</span>
@@ -102,7 +124,7 @@ function Outcome({ c, p }: { c: ParallelCell; p: StrategyParams }) {
 }
 
 export function Parallel() {
-  const [q, setQ] = useState<ParallelQuery>({ kind: "all", period: "7d" });
+  const [q, setQ] = useState<ParallelQuery>({ kind: "all", period: "7d", exit: "ladder" });
   const [data, setData] = useState<ParallelAnswer | null>(null);
 
   useEffect(() => {
@@ -122,6 +144,7 @@ export function Parallel() {
   }, [q]);
 
   const p = data?.params;
+  const exit = data?.exit ?? q.exit;
   return (
     <div className="flex flex-col gap-(--sec)">
       <div className="flex max-w-[75ch] flex-col gap-1.5 text-mute">
@@ -130,7 +153,7 @@ export function Parallel() {
         </p>
         {p !== undefined && (
           <p className="m-0 text-sm">
-            Todas con {money(p.size_usd, false)} y comisión {feePct(p.fee_pct)} al comprar y al vender. La misma salida para todas: +{p.take_profit_pct} % (orden fija), −{p.stop_loss_pct} % (se ve cada 5 min, puede vender bastante más abajo) o a las {p.max_hold_hours} h. Se recalcula con los ajustes actuales (Ajustes → Formas de comprar en paralelo).
+            Todas con {money(p.size_usd, false)} y comisión {feePct(p.fee_pct)} en cada compra y cada venta. La misma salida para todas: {exitText(exit, p)}. Se recalcula con los ajustes actuales (Ajustes → Formas de comprar en paralelo).
           </p>
         )}
       </div>
@@ -138,6 +161,7 @@ export function Parallel() {
       <div className="flex flex-wrap gap-x-8">
         <Tabs label="Puesto en el bloque" value={q.kind} onChange={(kind) => setQ({ ...q, kind })} options={KIND} />
         <Tabs label="Periodo" value={q.period} onChange={(period) => setQ({ ...q, period })} options={PERIOD} />
+        <Tabs label="Salida" value={q.exit} onChange={(exit) => setQ({ ...q, exit })} options={EXIT} />
       </div>
 
       {data === null && <p className="text-mute">Cargando…</p>}
@@ -152,7 +176,7 @@ export function Parallel() {
               ))}
             </div>
             {ORDER.map((id) => (
-              <SummaryRow key={id} id={id} s={data.summary[id]} p={p} />
+              <SummaryRow key={id} id={id} s={data.summary[id]} p={p} exit={exit} />
             ))}
           </section>
 
@@ -184,7 +208,7 @@ export function Parallel() {
                 </div>
                 {ORDER.map((id) => (
                   <Cell key={id} label={strategyText(id, p).name}>
-                    <Outcome c={r.cells[id]} p={p} />
+                    <Outcome c={r.cells[id]} p={p} exit={exit} />
                   </Cell>
                 ))}
               </Link>

@@ -1,6 +1,6 @@
 import type { ScoreInput } from "../../src/analysis/scoreFormula.ts";
 import type { LearningReport } from "../../src/learning/report.ts";
-import type { StrategyId, StrategyParams, StrategyStats } from "../../src/sim/strategies.ts";
+import type { ExitMode, StrategyId, StrategyParams, StrategyStats } from "../../src/sim/strategies.ts";
 
 // Calls to the panel's own server. Everything is same-origin, with the session cookie.
 
@@ -354,14 +354,15 @@ export type Trade = {
 export type TradeTotals = { open: number; pending: number; closed: number; investedUsd: number; valueUsd: number; pnlUsd: number; closedPnlUsd: number; winRatePct: number | null };
 export type TokenTrades = { trades: Trade[]; quote: Quote | null; feePct: number; defaultSizeUsd: number };
 export type BuyRequest = { mode: "now"; sizeUsd: number } | { mode: "limit"; sizeUsd: number; dropPct: number; validHours: 1 | 6 | 24 };
-export type { StrategyId, StrategyParams, StrategyStats };
-export type ParallelQuery = { kind: "all" | "chosen"; period: Period };
+export type { ExitMode, StrategyId, StrategyParams, StrategyStats };
+export type ParallelQuery = { kind: "all" | "chosen"; period: Period; exit: ExitMode };
 export type ParallelCell = {
   status: "waiting" | "no_entry" | "open" | "closed";
   entryAt: string | null;
   entryMarketPrice: number | null;
   exitAt: string | null;
   reason: "take_profit" | "stop_loss" | "time" | null;
+  firstSoldAt: string | null;
   returnPct: number | null;
 };
 export type ParallelRow = {
@@ -374,7 +375,7 @@ export type ParallelRow = {
   startedAt: string;
   cells: Record<StrategyId, ParallelCell>;
 };
-export type ParallelAnswer = { params: StrategyParams; summary: Record<StrategyId, StrategyStats>; rows: ParallelRow[] };
+export type ParallelAnswer = { params: StrategyParams; exit: ExitMode; summary: Record<StrategyId, StrategyStats>; rows: ParallelRow[] };
 
 // Delivery 5: any token by hand (not official).
 export type FoundToken = {

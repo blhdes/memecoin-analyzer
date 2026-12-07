@@ -1,5 +1,6 @@
 // Ways to buy ("formas de comprar"), simulated in parallel on the same tokens and judged with the
-// same simple exit (sell at +X % or cut at −Y %, or sell after N hours). Pure functions over the
+// same exit: the simple one (sell at +X % or cut at −Y %, or sell after N hours) or the ladder one
+// (sell part at a first level, the rest at a second, same cut and time limit). Pure functions over the
 // saved 5-min price snapshots, with no imports, so the web panel can run them in the browser too.
 // Nothing is stored: every result is recomputed from the snapshots with the current settings, so a
 // change in Ajustes also changes the past (handy for comparing, but easy to over-fit: be careful).
@@ -16,6 +17,9 @@ export type StrategyParams = {
   take_profit_pct: number;
   stop_loss_pct: number;
   max_hold_hours: number;
+  ladder_first_pct: number; // ladder exit: sell part of the position at +X %...
+  ladder_first_sell_pct: number; // ...this share of it...
+  ladder_second_pct: number; // ...and the rest at +Y % (same stop loss and time limit as the simple exit)
   max_wait_hours: number; // how long a strategy may wait to buy (same as the entry rule's wait)
   fee_pct: number; // paid on the buy and again on the sell
   size_usd: number;
@@ -32,12 +36,17 @@ export type WatchInput = {
 };
 
 export type Entry = { at: number; marketPrice: number; price: number; sizeUsd: number };
-export type Exit = { at: number; marketPrice: number; reason: "take_profit" | "stop_loss" | "time"; returnPct: number };
+export type ExitMode = "simple" | "ladder";
+/**
+ * returnPct is the whole position's result. In the ladder exit, firstSoldAt is when the first part
+ * was sold (null if it never was), and the final reason is about the rest.
+ */
+export type Exit = { at: number; marketPrice: number; reason: "take_profit" | "stop_loss" | "time"; returnPct: number; firstSoldAt: number | null };
 
 export type Trade =
   | { status: "waiting" } // may still buy
   | { status: "no_entry" } // never bought within the wait
-  | { status: "open"; entry: Entry; returnPct: number | null } // bought, no exit yet (latest price, after selling costs)
+  | { status: "open"; entry: Entry; returnPct: number | null; firstSoldAt?: number | null } // bought, no exit yet (latest price, after selling costs; ladder: first part may be sold)
   | { status: "closed"; entry: Entry; exit: Exit };
 
 const HOUR = 3_600_000;
@@ -146,26 +155,65 @@ export function simpleExit(entry: Entry, snaps: Snap[], now: number, p: Strategy
     if (s.at <= entry.at) continue;
     if (s.at > end) break;
     if (s.price >= tpLevel) {
-      return { status: "closed", entry, exit: { at: s.at, marketPrice: tpLevel, reason: "take_profit", returnPct: sellReturnPct(tpLevel, s.liquidity, entry, p.fee_pct) } };
+      return { status: "closed", entry, exit: { at: s.at, marketPrice: tpLevel, reason: "take_profit", returnPct: sellReturnPct(tpLevel, s.liquidity, entry, p.fee_pct), firstSoldAt: null } };
     }
     if (s.price <= slLevel) {
-      return { status: "closed", entry, exit: { at: s.at, marketPrice: s.price, reason: "stop_loss", returnPct: sellReturnPct(s.price, s.liquidity, entry, p.fee_pct) } };
+      return { status: "closed", entry, exit: { at: s.at, marketPrice: s.price, reason: "stop_loss", returnPct: sellReturnPct(s.price, s.liquidity, entry, p.fee_pct), firstSoldAt: null } };
     }
     last = s;
   }
   const returnPct = last === undefined ? null : sellReturnPct(last.price, last.liquidity, entry, p.fee_pct);
   if (now < end || last === undefined) return { status: "open", entry, returnPct };
-  return { status: "closed", entry, exit: { at: last.at, marketPrice: last.price, reason: "time", returnPct: returnPct ?? 0 } };
+  return { status: "closed", entry, exit: { at: last.at, marketPrice: last.price, reason: "time", returnPct: returnPct ?? 0, firstSoldAt: null } };
 }
 
-export function runStrategy(id: StrategyId, w: WatchInput, snaps: Snap[], now: number, p: StrategyParams): Trade {
+/**
+ * Ladder exit: a resting sell order for part of the position at the first level, another for the
+ * rest at the second level, and the same stop loss as the simple exit for whatever is still held
+ * (checked on each snapshot, so it can fill lower). The result is the whole position's: each part
+ * weighted by its share, with fee and impact paid on every sell.
+ */
+export function ladderExit(entry: Entry, snaps: Snap[], now: number, p: StrategyParams): Trade {
+  const end = entry.at + p.max_hold_hours * HOUR;
+  const firstLevel = entry.price * (1 + p.ladder_first_pct / 100);
+  const secondLevel = entry.price * (1 + Math.max(p.ladder_first_pct, p.ladder_second_pct) / 100);
+  const slLevel = entry.price * (1 - p.stop_loss_pct / 100);
+  const firstShare = Math.min(Math.max(p.ladder_first_sell_pct, 0), 100) / 100;
+  let first: { at: number; returnPct: number } | null = null;
+  const whole = (restPct: number): number => (first === null ? restPct : firstShare * first.returnPct + (1 - firstShare) * restPct);
+  const close = (s: Snap, marketPrice: number, reason: Exit["reason"]): Trade => ({
+    status: "closed",
+    entry,
+    exit: { at: s.at, marketPrice, reason, returnPct: whole(sellReturnPct(marketPrice, s.liquidity, entry, p.fee_pct)), firstSoldAt: first?.at ?? null },
+  });
+  let last: Snap | undefined;
+  for (const s of snaps) {
+    if (s.at <= entry.at) continue;
+    if (s.at > end) break;
+    if (first === null && s.price >= firstLevel) {
+      first = { at: s.at, returnPct: sellReturnPct(firstLevel, s.liquidity, entry, p.fee_pct) };
+      if (firstShare >= 1) {
+        return { status: "closed", entry, exit: { at: s.at, marketPrice: firstLevel, reason: "take_profit", returnPct: first.returnPct, firstSoldAt: s.at } };
+      }
+    }
+    if (first !== null && s.price >= secondLevel) return close(s, secondLevel, "take_profit");
+    if (s.price <= slLevel) return close(s, s.price, "stop_loss");
+    last = s;
+  }
+  if (last === undefined) return { status: "open", entry, returnPct: null, firstSoldAt: null };
+  const returnPct = whole(sellReturnPct(last.price, last.liquidity, entry, p.fee_pct));
+  if (now < end) return { status: "open", entry, returnPct, firstSoldAt: first?.at ?? null };
+  return close(last, last.price, "time");
+}
+
+export function runStrategy(id: StrategyId, w: WatchInput, snaps: Snap[], now: number, p: StrategyParams, exit: ExitMode = "simple"): Trade {
   const e =
     id === "at_proposal" ? atProposal(w, snaps, p)
     : id === "limit" ? limit(w, snaps, now, p)
     : id === "rebound" ? rebound(w, snaps, now, p)
     : lateral(w);
   if (e === "waiting" || e === "no_entry") return { status: e };
-  return simpleExit(e, snaps, now, p);
+  return exit === "ladder" ? ladderExit(e, snaps, now, p) : simpleExit(e, snaps, now, p);
 }
 
 export type StrategyStats = {
@@ -176,6 +224,7 @@ export type StrategyStats = {
   takeProfit: number;
   stopLoss: number;
   timeExit: number;
+  firstSold: number; // ladder exit: closed trades that sold their first part on the way
   winRatePct: number | undefined; // closed trades that made money after costs
   meanReturnPct: number | undefined; // the main measure: average closed trade, costs included
   medianReturnPct: number | undefined;
@@ -203,6 +252,7 @@ export function strategyStats(trades: Trade[]): StrategyStats {
     takeProfit: closed.filter((t) => t.exit.reason === "take_profit").length,
     stopLoss: closed.filter((t) => t.exit.reason === "stop_loss").length,
     timeExit: closed.filter((t) => t.exit.reason === "time").length,
+    firstSold: closed.filter((t) => t.exit.firstSoldAt !== null).length,
     winRatePct: closed.length === 0 ? undefined : (returns.filter((r) => r > 0).length / closed.length) * 100,
     meanReturnPct: closed.length === 0 ? undefined : returns.reduce((s, r) => s + r, 0) / closed.length,
     medianReturnPct: median(returns),
@@ -216,10 +266,11 @@ export function compareStrategies(
   watches: { input: WatchInput; snaps: Snap[] }[],
   now: number,
   p: StrategyParams,
+  exit: ExitMode = "simple",
 ): Record<StrategyId, StrategyStats> {
   const out = {} as Record<StrategyId, StrategyStats>;
   for (const id of STRATEGY_IDS) {
-    out[id] = strategyStats(watches.map((w) => runStrategy(id, w.input, w.snaps, now, p)));
+    out[id] = strategyStats(watches.map((w) => runStrategy(id, w.input, w.snaps, now, p, exit)));
   }
   return out;
 }

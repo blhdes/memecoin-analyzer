@@ -3,15 +3,17 @@ import { z } from "zod";
 import type { Config } from "../config.ts";
 import type { Db } from "../db.ts";
 import { strategyParams, toWatchInput, type WatchRow } from "../sim/metrics.ts";
-import { compareStrategies, runStrategy, STRATEGY_IDS, type StrategyId, type StrategyParams, type StrategyStats } from "../sim/strategies.ts";
+import { compareStrategies, runStrategy, STRATEGY_IDS, type ExitMode, type StrategyId, type StrategyParams, type StrategyStats } from "../sim/strategies.ts";
 import { mayHaveImage } from "./images.ts";
 
 // The "En paralelo" tab of Compras: the experimental ways to buy (src/sim/strategies.ts) on the
-// same waits, with the same simple exit. Not official: only for refining the rule and the analysis.
+// same waits, all judged with the same exit (simple or ladder, chosen in the tab). Not official: only
+// for refining the rule and the analysis.
 
 export const ParallelFilters = z.object({
   kind: z.enum(["all", "chosen"]).catch("all"),
   period: z.enum(["24h", "7d", "all"]).catch("7d"),
+  exit: z.enum(["simple", "ladder"]).catch("ladder"),
 });
 export type ParallelFilters = z.infer<typeof ParallelFilters>;
 
@@ -24,6 +26,7 @@ export type ParallelCell = {
   entryMarketPrice: number | null;
   exitAt: string | null;
   reason: "take_profit" | "stop_loss" | "time" | null;
+  firstSoldAt: string | null; // ladder exit: when the first part was sold
   returnPct: number | null; // closed: final; open: as if sold now
 };
 export type ParallelRow = {
@@ -41,7 +44,7 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 
 export function createParallel(db: Db, getConfig: () => Config) {
   return {
-    list(f: ParallelFilters, now = Date.now()): { params: StrategyParams; summary: Record<StrategyId, StrategyStats>; rows: ParallelRow[] } {
+    list(f: ParallelFilters, now = Date.now()): { params: StrategyParams; exit: ExitMode; summary: Record<StrategyId, StrategyStats>; rows: ParallelRow[] } {
       const params = strategyParams(getConfig());
       const where: string[] = [];
       const args: SQLInputValue[] = [];
@@ -95,13 +98,13 @@ export function createParallel(db: Db, getConfig: () => Config) {
       const out = watches.map(({ r, row, input, snaps }): ParallelRow => {
         const cells = {} as Record<StrategyId, ParallelCell>;
         for (const id of STRATEGY_IDS) {
-          const t = runStrategy(id, input, snaps, now, params);
+          const t = runStrategy(id, input, snaps, now, params, f.exit);
           cells[id] =
             t.status === "closed"
-              ? { status: "closed", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: iso(t.exit.at), reason: t.exit.reason, returnPct: t.exit.returnPct }
+              ? { status: "closed", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: iso(t.exit.at), reason: t.exit.reason, firstSoldAt: t.exit.firstSoldAt === null ? null : iso(t.exit.firstSoldAt), returnPct: t.exit.returnPct }
               : t.status === "open"
-                ? { status: "open", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: null, reason: null, returnPct: t.returnPct }
-                : { status: t.status, entryAt: null, entryMarketPrice: null, exitAt: null, reason: null, returnPct: null };
+                ? { status: "open", entryAt: iso(t.entry.at), entryMarketPrice: t.entry.marketPrice, exitAt: null, reason: null, firstSoldAt: t.firstSoldAt == null ? null : iso(t.firstSoldAt), returnPct: t.returnPct }
+                : { status: t.status, entryAt: null, entryMarketPrice: null, exitAt: null, reason: null, firstSoldAt: null, returnPct: null };
         }
         return {
           watchId: Number(r.id),
@@ -115,7 +118,7 @@ export function createParallel(db: Db, getConfig: () => Config) {
         };
       });
 
-      return { params, summary: compareStrategies(watches, now, params), rows: out };
+      return { params, exit: f.exit, summary: compareStrategies(watches, now, params, f.exit), rows: out };
     },
   };
 }
