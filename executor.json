@@ -14,8 +14,8 @@
   ],
   "max_hold_hours": 24,
   "window": {
-    "hours": 3,
-    "target_hours": 2,
+    "hours": 6,
+    "target_hours": 5,
     "steps": [
       { "at_pct": 200, "sell_pct": 50 },
       { "at_pct": 300, "sell_pct": 100 }
