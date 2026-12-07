@@ -20,8 +20,11 @@ export type ExecConfig = {
   bankroll_sol: number;
   /** SOL spent on each official buy. */
   size_sol: number;
-  /** Positions open at the same time; more official buys are skipped. */
-  max_open: number;
+  /**
+   * Positions open at the same time; more official buys are skipped. null = no cap: it buys while
+   * the wallet has free SOL (user's call, 2026-12-07, for the ensayo).
+   */
+  max_open: number | null;
   /**
    * Total loss (realized + open, since the executor started) that stops new buys. null = no limit:
    * losses never stop new buys (user's call, 2026-12-07, for the ensayo).
@@ -112,7 +115,7 @@ export function loadExecConfig(path = "executor.json"): ExecConfig {
     mode: "ensayo",
     bankroll_sol: bankroll,
     size_sol: size,
-    max_open: num(o, "max_open", 1, 20),
+    max_open: o.max_open === null ? null : num(o, "max_open", 1, 20),
     max_loss_sol: o.max_loss_sol === null ? null : num(o, "max_loss_sol", 0.001, 100),
     exit: o.exit,
     take_profit_pct: num(o, "take_profit_pct", 1, 10_000),

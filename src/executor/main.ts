@@ -170,7 +170,7 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
         skip(buyId, address, "ya hay una posición abierta en este token");
       } else if (lossStopped()) {
         skip(buyId, address, "límite de pérdida alcanzado");
-      } else if (open >= config.max_open) {
+      } else if (config.max_open !== null && open >= config.max_open) {
         skip(buyId, address, `ya hay ${config.max_open} abiertas`);
       } else if (config.bankroll_sol * 1e9 + Number(cashFlows.get()?.flow ?? 0) < config.size_sol * 1e9 + priorityLamports) {
         skip(buyId, address, `sin saldo libre en la cartera simulada (${sol(config.bankroll_sol * 1e9 + Number(cashFlows.get()?.flow ?? 0))} SOL)`);
@@ -332,7 +332,7 @@ async function main(): Promise<void> {
     store.set("loss_since", new Date().toISOString());
   }
   store.event(
-    `🧪 <b>Ejecutor en marcha · modo ensayo</b>\nPrecios y rutas reales de Jupiter; no hay cartera y nada se firma ni se envía.\nCartera simulada de ${sol(config.bankroll_sol * 1e9)} SOL · ${sol(config.size_sol * 1e9)} SOL por compra oficial + ${sol(config.priority_fee_sol * 1e9)} SOL de prioridad por operación · máx. ${config.max_open} abiertas · ${config.max_loss_sol === null ? "sin límite de pérdida" : `para a −${sol(config.max_loss_sol * 1e9)} SOL`}\n${planText(planOf(config))}${apiKey === undefined ? "\n(sin clave de Jupiter: precios cada ~2 s como mucho)" : ""}`,
+    `🧪 <b>Ejecutor en marcha · modo ensayo</b>\nPrecios y rutas reales de Jupiter; no hay cartera y nada se firma ni se envía.\nCartera simulada de ${sol(config.bankroll_sol * 1e9)} SOL · ${sol(config.size_sol * 1e9)} SOL por compra oficial + ${sol(config.priority_fee_sol * 1e9)} SOL de prioridad por operación · ${config.max_open === null ? "sin máximo de abiertas (hasta agotar el saldo)" : `máx. ${config.max_open} abiertas`} · ${config.max_loss_sol === null ? "sin límite de pérdida" : `para a −${sol(config.max_loss_sol * 1e9)} SOL`}\n${planText(planOf(config))}${apiKey === undefined ? "\n(sin clave de Jupiter: precios cada ~2 s como mucho)" : ""}`,
   );
 
   let stopping = false;

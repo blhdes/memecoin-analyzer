@@ -2,7 +2,7 @@
   "mode": "ensayo",
   "bankroll_sol": 10,
   "size_sol": 0.5,
-  "max_open": 9,
+  "max_open": null,
   "max_loss_sol": null,
   "exit": "window",
   "take_profit_pct": 50,

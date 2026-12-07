@@ -191,7 +191,7 @@ export function Ensayo() {
         </p>
         {s !== null && (
           <p className="m-0 text-sm">
-            Cartera simulada de {sol(s.bankroll_sol)} · {sol(s.size_sol)} por compra{s.priority_fee_sol !== undefined && s.priority_fee_sol > 0 && <> + {sol(s.priority_fee_sol)} de tarifa de prioridad en cada compra y venta</>} · máx. {int(s.max_open)} abiertas · {s.max_loss_sol === null ? "sin límite de pérdida" : <>deja de comprar a −{sol(s.max_loss_sol)}</>} · {currentPlan} · mira el precio cada {int(s.check_seconds)} s. Se cambia en <code>executor.json</code>; cada posición sigue con la salida con la que abrió.
+            Cartera simulada de {sol(s.bankroll_sol)} · {sol(s.size_sol)} por compra{s.priority_fee_sol !== undefined && s.priority_fee_sol > 0 && <> + {sol(s.priority_fee_sol)} de tarifa de prioridad en cada compra y venta</>} · {s.max_open === null ? "sin máximo de abiertas (hasta agotar el saldo)" : <>máx. {int(s.max_open)} abiertas</>} · {s.max_loss_sol === null ? "sin límite de pérdida" : <>deja de comprar a −{sol(s.max_loss_sol)}</>} · {currentPlan} · mira el precio cada {int(s.check_seconds)} s. Se cambia en <code>executor.json</code>; cada posición sigue con la salida con la que abrió.
           </p>
         )}
         {data.settingsError !== null && <p className="m-0 text-sm text-down">No se pudo leer executor.json: {data.settingsError}</p>}
