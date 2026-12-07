@@ -143,14 +143,16 @@ function createExecutor(config: ExecConfig, db: DatabaseSync, jupiter: Jupiter) 
   }
 
   function lossStopped(): boolean {
-    return store.get("loss_stop") !== undefined;
+    // With no limit, an old stop left in exec_state doesn't block anything either.
+    return config.max_loss_sol !== null && store.get("loss_stop") !== undefined;
   }
 
   function checkLossLimit(): void {
-    if (lossStopped()) return;
+    const max = config.max_loss_sol;
+    if (max === null || lossStopped()) return;
     const since = store.get("loss_since") ?? "1970-01-01T00:00:00.000Z";
     const pnl = Number(pnlSince.get(since)?.pnl ?? 0);
-    if (pnl > -config.max_loss_sol * 1e9) return;
+    if (pnl > -max * 1e9) return;
     store.set("loss_stop", new Date().toISOString());
     store.event(
       `🛑 <b>Ensayo · límite de pérdida</b>: ${sol(pnl)} SOL desde ${since.slice(0, 10)}. No compra más; las abiertas siguen con su salida.\nPara reanudar: <code>node src/executor/main.ts --reanudar</code> en la torre.`,
@@ -330,7 +332,7 @@ async function main(): Promise<void> {
     store.set("loss_since", new Date().toISOString());
   }
   store.event(
-    `🧪 <b>Ejecutor en marcha · modo ensayo</b>\nPrecios y rutas reales de Jupiter; no hay cartera y nada se firma ni se envía.\nCartera simulada de ${sol(config.bankroll_sol * 1e9)} SOL · ${sol(config.size_sol * 1e9)} SOL por compra oficial + ${sol(config.priority_fee_sol * 1e9)} SOL de prioridad por operación · máx. ${config.max_open} abiertas · para a −${sol(config.max_loss_sol * 1e9)} SOL\n${planText(planOf(config))}${apiKey === undefined ? "\n(sin clave de Jupiter: precios cada ~2 s como mucho)" : ""}`,
+    `🧪 <b>Ejecutor en marcha · modo ensayo</b>\nPrecios y rutas reales de Jupiter; no hay cartera y nada se firma ni se envía.\nCartera simulada de ${sol(config.bankroll_sol * 1e9)} SOL · ${sol(config.size_sol * 1e9)} SOL por compra oficial + ${sol(config.priority_fee_sol * 1e9)} SOL de prioridad por operación · máx. ${config.max_open} abiertas · ${config.max_loss_sol === null ? "sin límite de pérdida" : `para a −${sol(config.max_loss_sol * 1e9)} SOL`}\n${planText(planOf(config))}${apiKey === undefined ? "\n(sin clave de Jupiter: precios cada ~2 s como mucho)" : ""}`,
   );
 
   let stopping = false;

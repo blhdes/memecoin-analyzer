@@ -99,6 +99,9 @@ function Position({ p, currentPlan }: { p: ExecPosition; currentPlan: string | n
 function Totals({ d }: { d: ExecAnswer }) {
   const t = d.totals;
   const max = d.settings?.max_loss_sol ?? null;
+  // No limit (max_loss_sol null): an old stop in the executor's state no longer blocks anything.
+  const unlimited = d.settings !== null && d.settings.max_loss_sol === null;
+  const stopped = !unlimited && d.loss.stoppedAt !== null;
   const bankroll = d.settings?.bankroll_sol ?? null;
   const stats = [
     {
@@ -121,13 +124,14 @@ function Totals({ d }: { d: ExecAnswer }) {
     },
     {
       label: "límite de pérdida",
-      value: d.loss.stoppedAt === null ? sol(d.loss.pnlSol, true, false) : "parado",
-      unit: d.loss.stoppedAt === null,
-      tone: d.loss.stoppedAt === null ? signTone(d.loss.pnlSol) : "text-down",
-      note:
-        d.loss.stoppedAt === null
-          ? `de −${sol(max)} · cuenta desde ${dateTime(d.loss.sinceAt)}`
-          : `desde ${dateTime(d.loss.stoppedAt)}: no compra más (las abiertas siguen)`,
+      value: stopped ? "parado" : sol(d.loss.pnlSol, true, false),
+      unit: !stopped,
+      tone: stopped ? "text-down" : signTone(d.loss.pnlSol),
+      note: stopped
+        ? `desde ${dateTime(d.loss.stoppedAt)}: no compra más (las abiertas siguen)`
+        : unlimited
+          ? `sin límite: sigue comprando aunque pierda · cuenta desde ${dateTime(d.loss.sinceAt)}`
+          : `de −${sol(max)} · cuenta desde ${dateTime(d.loss.sinceAt)}`,
     },
   ];
   return (
@@ -187,7 +191,7 @@ export function Ensayo() {
         </p>
         {s !== null && (
           <p className="m-0 text-sm">
-            Cartera simulada de {sol(s.bankroll_sol)} · {sol(s.size_sol)} por compra{s.priority_fee_sol !== undefined && s.priority_fee_sol > 0 && <> + {sol(s.priority_fee_sol)} de tarifa de prioridad en cada compra y venta</>} · máx. {int(s.max_open)} abiertas · deja de comprar a −{sol(s.max_loss_sol)} · {currentPlan} · mira el precio cada {int(s.check_seconds)} s. Se cambia en <code>executor.json</code>; cada posición sigue con la salida con la que abrió.
+            Cartera simulada de {sol(s.bankroll_sol)} · {sol(s.size_sol)} por compra{s.priority_fee_sol !== undefined && s.priority_fee_sol > 0 && <> + {sol(s.priority_fee_sol)} de tarifa de prioridad en cada compra y venta</>} · máx. {int(s.max_open)} abiertas · {s.max_loss_sol === null ? "sin límite de pérdida" : <>deja de comprar a −{sol(s.max_loss_sol)}</>} · {currentPlan} · mira el precio cada {int(s.check_seconds)} s. Se cambia en <code>executor.json</code>; cada posición sigue con la salida con la que abrió.
           </p>
         )}
         {data.settingsError !== null && <p className="m-0 text-sm text-down">No se pudo leer executor.json: {data.settingsError}</p>}

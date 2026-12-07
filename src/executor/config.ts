@@ -22,8 +22,11 @@ export type ExecConfig = {
   size_sol: number;
   /** Positions open at the same time; more official buys are skipped. */
   max_open: number;
-  /** Total loss (realized + open, since the executor started) that stops new buys. */
-  max_loss_sol: number;
+  /**
+   * Total loss (realized + open, since the executor started) that stops new buys. null = no limit:
+   * losses never stop new buys (user's call, 2026-12-07, for the ensayo).
+   */
+  max_loss_sol: number | null;
   exit: "simple" | "ladder" | "window";
   /** Simple exit: sell everything at +X %. */
   take_profit_pct: number;
@@ -110,7 +113,7 @@ export function loadExecConfig(path = "executor.json"): ExecConfig {
     bankroll_sol: bankroll,
     size_sol: size,
     max_open: num(o, "max_open", 1, 20),
-    max_loss_sol: num(o, "max_loss_sol", 0.001, 100),
+    max_loss_sol: o.max_loss_sol === null ? null : num(o, "max_loss_sol", 0.001, 100),
     exit: o.exit,
     take_profit_pct: num(o, "take_profit_pct", 1, 10_000),
     stop_loss_pct: num(o, "stop_loss_pct", 1, 99),

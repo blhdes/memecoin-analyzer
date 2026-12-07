@@ -432,7 +432,7 @@ export type ExecPosition = {
   fills: ExecFill[];
 };
 export type ExecAnswer = {
-  settings: { mode: "ensayo"; bankroll_sol: number; size_sol: number; max_open: number; max_loss_sol: number; check_seconds: number; priority_fee_sol?: number; plan: ExecPlan } | null;
+  settings: { mode: "ensayo"; bankroll_sol: number; size_sol: number; max_open: number; max_loss_sol: number | null; check_seconds: number; priority_fee_sol?: number; plan: ExecPlan } | null;
   settingsError: string | null;
   watching: boolean;
   lastCheckAt: string | null;
